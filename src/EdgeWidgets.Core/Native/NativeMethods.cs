@@ -128,6 +128,7 @@ public static class NativeMethods
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern ushort GlobalAddAtom(string name);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GlobalGetAtomName(ushort atom, StringBuilder sb, int size);
     public const uint WM_CLOSE = 0x0010;
+    [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr hWnd, out RECT box);
     [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
     [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
     [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);

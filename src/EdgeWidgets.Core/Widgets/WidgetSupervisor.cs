@@ -81,6 +81,12 @@ public sealed class WidgetSupervisor : IDisposable
         }
     }
 
+    /// <summary>Re-applies the page clip on every running widget (see <see cref="WidgetHost.EnsureClip"/>).</summary>
+    public void EnsureClips()
+    {
+        foreach (var h in _hosts.Values) h.EnsureClip();
+    }
+
     public void Tick()
     {
         var now = DateTime.UtcNow;

@@ -19,6 +19,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly ContextMenuStrip _menu = new();
     private readonly System.Windows.Forms.Timer _tick;
+    private readonly System.Windows.Forms.Timer _clipTick;
     private readonly System.Windows.Forms.Timer _reloadDebounce;
     private readonly FileSystemWatcher _watcher;
     private readonly List<EditOverlay> _overlays = new();
@@ -71,6 +72,10 @@ internal sealed class TrayApp : ApplicationContext
         _tick = new System.Windows.Forms.Timer { Interval = 1000 };
         _tick.Tick += (_, _) => { _supervisor.Tick(); ApplyPendingZoom(); };
         _tick.Start();
+        // Chromium drops our window region when it resizes; catch that within a frame or two.
+        _clipTick = new System.Windows.Forms.Timer { Interval = 100 };
+        _clipTick.Tick += (_, _) => _supervisor.EnsureClips();
+        _clipTick.Start();
         _supervisor.Tick();
 
         if (showManager || Config.Widgets.Count == 0) ShowManager();
@@ -334,6 +339,7 @@ internal sealed class TrayApp : ApplicationContext
         Log($"quitting, closeWidgets={Config.CloseWidgetsOnExit}");
         SetEditMode(false);
         _tick.Stop();
+        _clipTick.Stop();
         _watcher.EnableRaisingEvents = false;
         _supervisor.Shutdown(Config.CloseWidgetsOnExit);
         _manager?.Close();
@@ -346,6 +352,7 @@ internal sealed class TrayApp : ApplicationContext
         if (disposing)
         {
             _tick.Dispose();
+            _clipTick.Dispose();
             _reloadDebounce.Dispose();
             _watcher.Dispose();
             _supervisor.Dispose();

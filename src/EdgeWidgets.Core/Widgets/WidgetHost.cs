@@ -194,6 +194,21 @@ public sealed class WidgetHost
         WindowStyler.SetOpacity(Hwnd, Definition.Opacity);
     }
 
+    /// <summary>
+    /// Chromium resets the window region itself whenever the window is resized (and on some
+    /// other events), which brings back the black frame and title bar area. Re-applies the clip
+    /// if it is gone or wrong. Cheap; called often.
+    /// </summary>
+    public void EnsureClip()
+    {
+        if (State != WidgetState.Running || !IsWindow(Hwnd)) return;
+        var i = Insets;
+        int type = GetWindowRgnBox(Hwnd, out var box);
+        bool ok = type > 1 && box.Left == i.Left && box.Top == i.Top &&
+                  Math.Abs(box.Width - Definition.Width) <= 1 && Math.Abs(box.Height - Definition.Height) <= 1;
+        if (!ok) WindowStyler.ClipToContent(Hwnd, TargetRect, i, (int)Math.Round(Definition.CornerRadius * Scale));
+    }
+
     private void TickRunning()
     {
         if (!IsWindow(Hwnd))
@@ -212,6 +227,7 @@ public sealed class WidgetHost
             ApplyGeometry();
         }
         _layer.Enforce(Hwnd);
+        EnsureClip();
         if (!_insetsMeasured) TryMeasureInsets();
 
         // Locked widgets never move: put them back if anything moved or resized them.
