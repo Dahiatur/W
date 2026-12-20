@@ -1,0 +1,113 @@
+using static EdgeWidgets.Core.Native.NativeMethods;
+
+namespace EdgeWidgets.Core.Layering;
+
+/// <summary>
+/// Keeps any number of widget windows on the desktop layer using the strategy chosen in M1
+/// (see FINDINGS.md): top-level windows at the bottom of the z-order, pushed back down whenever
+/// another window is activated, raised while the desktop itself is in front (Win+D), and
+/// un-minimised immediately.
+/// <para>One WinEvent hook serves all widgets. Must be created on a thread with a message loop
+/// (the WinForms UI thread).</para>
+/// </summary>
+public sealed class DesktopLayer : IDisposable
+{
+    private readonly HashSet<IntPtr> _widgets = new();
+    private readonly WinEventDelegate _callback;
+    private IntPtr _hook;
+    private bool _raised;
+
+    public Action<string>? Log { get; set; }
+
+    public DesktopLayer()
+    {
+        _callback = OnWinEvent;
+        _hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, _callback,
+            0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        if (_hook == IntPtr.Zero) throw new InvalidOperationException("SetWinEventHook failed.");
+    }
+
+    public IReadOnlyCollection<IntPtr> Widgets => _widgets;
+
+    public void Add(IntPtr hwnd)
+    {
+        _widgets.Add(hwnd);
+        if (_raised && DesktopIsForeground()) Raise(hwnd);
+        else ToBottom(hwnd);
+    }
+
+    public void Remove(IntPtr hwnd)
+    {
+        if (_widgets.Remove(hwnd) && IsWindow(hwnd))
+            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    /// <summary>Re-applies the layer to one window (called by the supervisor).</summary>
+    public void Enforce(IntPtr hwnd)
+    {
+        if (!_widgets.Contains(hwnd)) return;
+        if (IsIconic(hwnd))
+        {
+            Log?.Invoke($"0x{hwnd:X} was minimised, restoring");
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            if (_raised) Raise(hwnd); else ToBottom(hwnd);
+        }
+    }
+
+    private void OnWinEvent(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != 0) return;
+        try
+        {
+            if (ev == EVENT_SYSTEM_FOREGROUND) OnForeground(hwnd);
+            else if (ev == EVENT_SYSTEM_MINIMIZESTART && _widgets.Contains(hwnd)) Enforce(hwnd);
+        }
+        catch (Exception ex) { Log?.Invoke($"WinEvent handler error: {ex.Message}"); }
+    }
+
+    private static bool IsDesktop(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return false;
+        string cls = ClassOf(h);
+        return cls is "Progman" or "WorkerW";
+    }
+
+    private static bool DesktopIsForeground() => IsDesktop(GetForegroundWindow());
+
+    private void OnForeground(IntPtr fg)
+    {
+        if (IsDesktop(fg))
+        {
+            // Win+D or a click on the desktop: show widgets over the desktop.
+            _raised = true;
+            foreach (var w in _widgets.ToArray())
+            {
+                if (!IsWindow(w)) continue;
+                if (IsIconic(w)) ShowWindow(w, SW_SHOWNOACTIVATE);
+                Raise(w);
+            }
+            return;
+        }
+        // The user is using a widget: leave everything where it is.
+        if (_widgets.Contains(fg)) return;
+
+        _raised = false;
+        foreach (var w in _widgets.ToArray())
+            if (IsWindow(w)) ToBottom(w);
+    }
+
+    private static void Raise(IntPtr w) =>
+        SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+    private static void ToBottom(IntPtr w)
+    {
+        SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(w, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    public void Dispose()
+    {
+        if (_hook != IntPtr.Zero) { UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
+        foreach (var w in _widgets.ToArray()) Remove(w);
+    }
+}

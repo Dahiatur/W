@@ -1,0 +1,103 @@
+using EdgeWidgets.Core.Config;
+using EdgeWidgets.Core.Launching;
+using EdgeWidgets.Core.Layering;
+using EdgeWidgets.Core.Windows;
+
+namespace EdgeWidgets.Core.Widgets;
+
+/// <summary>
+/// Runs all widgets from a config: re-adopts windows left by an earlier run, launches the rest
+/// one at a time (Edge windows can only be told apart by "which one is new"), relaunches any
+/// that close or crash, and applies config edits live. Call <see cref="Tick"/> about once a
+/// second from the UI thread.
+/// </summary>
+public sealed class WidgetSupervisor : IDisposable
+{
+    private readonly IBrowserLauncher _launcher;
+    private readonly WindowFinder _finder;
+    private readonly DesktopLayer _layer;
+    private readonly Action<string> _log;
+    private readonly Dictionary<string, WidgetHost> _hosts = new(StringComparer.OrdinalIgnoreCase);
+
+    public WidgetSupervisor(IBrowserLauncher launcher, Action<string> log)
+    {
+        _launcher = launcher;
+        _log = log;
+        _finder = new WindowFinder(launcher.ProcessNames);
+        _layer = new DesktopLayer { Log = log };
+    }
+
+    public IReadOnlyCollection<WidgetHost> Hosts => _hosts.Values;
+
+    /// <summary>Brings the running widgets in line with <paramref name="config"/>.</summary>
+    public void Apply(EdgeWidgetsConfig config)
+    {
+        var wanted = config.Widgets.Where(w => w.Enabled && !string.IsNullOrWhiteSpace(w.Url))
+            .ToDictionary(w => w.Id, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var id in _hosts.Keys.ToList())
+        {
+            if (wanted.ContainsKey(id)) continue;
+            _log($"widget {id} removed or disabled");
+            _hosts[id].Close();
+            _hosts.Remove(id);
+        }
+
+        // Windows tagged by an earlier run of the manager.
+        var tagged = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
+        foreach (var w in _finder.Enumerate())
+            if (WidgetMarker.Read(w.Handle) is string id && !tagged.ContainsKey(id))
+                tagged[id] = w.Handle;
+
+        foreach (var def in wanted.Values)
+        {
+            if (_hosts.TryGetValue(def.Id, out var host))
+            {
+                host.Update(def);
+                continue;
+            }
+            host = new WidgetHost(def, _launcher, _finder, _layer, _log);
+            _hosts[def.Id] = host;
+            if (tagged.TryGetValue(def.Id, out var hwnd)) host.Adopt(hwnd);
+            else host.RequestStart();
+        }
+
+        // Tagged windows whose widget no longer exists: close them.
+        foreach (var (id, hwnd) in tagged)
+        {
+            if (_hosts.ContainsKey(id)) continue;
+            _log($"closing leftover window 0x{hwnd:X} of removed widget {id}");
+            WidgetMarker.Unmark(hwnd);
+            Native.NativeMethods.PostMessage(hwnd, Native.NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
+    public void Tick()
+    {
+        var now = DateTime.UtcNow;
+        if (!_hosts.Values.Any(h => h.IsLaunching))
+            _hosts.Values.FirstOrDefault(h => h.ReadyToLaunch(now))?.BeginLaunch();
+
+        foreach (var h in _hosts.Values.ToList())
+        {
+            try { h.Tick(); }
+            catch (Exception ex) { _log($"[{h.Definition.Id}] tick error: {ex}"); }
+        }
+    }
+
+    /// <summary>Stops supervising. Closes the widget windows, or leaves them tagged for re-adoption.</summary>
+    public void Shutdown(bool closeWidgets)
+    {
+        foreach (var h in _hosts.Values)
+        {
+            if (closeWidgets) h.Close();
+            else h.Detach();
+        }
+        _hosts.Clear();
+    }
+
+    public void Dispose()
+    {
+        _layer.Dispose();
+    }
+}

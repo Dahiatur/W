@@ -74,6 +74,17 @@ public sealed class WindowFinder
         return anyNew;
     }
 
+    /// <summary>
+    /// Normal browser windows (with tabs) end their title with the browser name, e.g.
+    /// "Inbox - Personal - Microsoft​ Edge" (Edge puts a zero-width space in the name). App-mode
+    /// windows show only the page title.
+    /// </summary>
+    public static bool IsTabbedBrowserWindow(string title)
+    {
+        string t = title.Replace("\u200B", "").TrimEnd();
+        return t.EndsWith("Microsoft Edge", StringComparison.OrdinalIgnoreCase);
+    }
+
     public BrowserWindow? FindByTitle(string titleContains) =>
         Enumerate().FirstOrDefault(w => w.Title.Contains(titleContains, StringComparison.OrdinalIgnoreCase));
 }

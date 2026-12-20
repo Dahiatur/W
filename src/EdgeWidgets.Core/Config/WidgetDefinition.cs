@@ -1,0 +1,73 @@
+using System.Text.Json.Serialization;
+
+namespace EdgeWidgets.Core.Config;
+
+/// <summary>One widget as stored in config.json. Coordinates are physical screen pixels.</summary>
+public sealed class WidgetDefinition
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "Widget";
+    public string Url { get; set; } = "";
+
+    /// <summary>Edge profile directory name, e.g. "Default" or "Profile 1".</summary>
+    public string EdgeProfile { get; set; } = "Default";
+
+    /// <summary>
+    /// Optional text the window title must contain. Used to recognise the window after launch and
+    /// to re-adopt it after the manager restarts. Empty: only "the new window that appeared".
+    /// </summary>
+    public string TitleMatch { get; set; } = "";
+
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; } = 420;
+    public int Height { get; set; } = 560;
+
+    /// <summary>Page zoom (1.0 = 100%). Applied in M3; stored now so layouts keep it.</summary>
+    public double Zoom { get; set; } = 1.0;
+
+    /// <summary>0.2 to 1.0.</summary>
+    public double Opacity { get; set; } = 1.0;
+
+    /// <summary>Corner radius in logical pixels (scaled by DPI). 0 = square.</summary>
+    public int CornerRadius { get; set; } = 12;
+
+    /// <summary>Device name of the monitor the widget was placed on (informational for now).</summary>
+    public string Monitor { get; set; } = "";
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Locked widgets cannot be moved or resized (edit mode comes in M3).</summary>
+    public bool Locked { get; set; } = true;
+
+    /// <summary>Reload the page every N minutes. 0 = never.</summary>
+    public int RefreshMinutes { get; set; }
+
+    [JsonIgnore]
+    public bool HasGeometry => Width > 0 && Height > 0;
+
+    public WidgetDefinition Clone() => (WidgetDefinition)MemberwiseClone();
+
+    /// <summary>True if a change to the other definition needs the window to be relaunched.</summary>
+    public bool NeedsRelaunch(WidgetDefinition other) =>
+        !string.Equals(Url, other.Url, StringComparison.Ordinal) ||
+        !string.Equals(EdgeProfile, other.EdgeProfile, StringComparison.OrdinalIgnoreCase);
+
+    public bool SameGeometry(WidgetDefinition o) =>
+        X == o.X && Y == o.Y && Width == o.Width && Height == o.Height &&
+        CornerRadius == o.CornerRadius && Math.Abs(Opacity - o.Opacity) < 0.001;
+}
+
+/// <summary>The whole config file.</summary>
+public sealed class EdgeWidgetsConfig
+{
+    public int Version { get; set; } = 1;
+
+    /// <summary>Browser used for widgets. Only "edge" for now.</summary>
+    public string Browser { get; set; } = "edge";
+
+    /// <summary>Close widget windows when the manager quits (otherwise they stay on screen, unmanaged).</summary>
+    public bool CloseWidgetsOnExit { get; set; } = true;
+
+    public List<WidgetDefinition> Widgets { get; set; } = new();
+}

@@ -1,0 +1,83 @@
+# EdgeWidgets
+
+Turns web apps (Google Calendar, Tasks, ...) into desktop widgets on Windows, using your real
+Microsoft Edge profile so you stay signed in. Each widget is an Edge app window (`msedge --app=<url>`)
+that the manager strips of its frame, clips to the page area, hides from the taskbar and Alt-Tab,
+and keeps on the desktop layer.
+
+Status: **M2 (core manager)**. Widgets are configured in a JSON file; the tray menu, edit mode and
+add-widget dialog come in M3. M1 findings: [FINDINGS.md](FINDINGS.md).
+
+## Build and run
+
+Needs the .NET 8 desktop runtime and an SDK that can build `net8.0-windows` (8 or later).
+
+```powershell
+dotnet build EdgeWidgets.slnx
+src\EdgeWidgets.App\bin\Debug\net8.0-windows\EdgeWidgets.exe
+```
+
+On first run it creates `%APPDATA%\EdgeWidgets\config.json` with a Google Calendar (day view)
+widget at the top right of the main screen. A tray icon shows each widget's status and has
+**Reload config**, **Open config file**, **Open log folder** and **Quit**.
+
+Use `--config <path>` to run with another config file (one manager per config file).
+
+## Config
+
+`%APPDATA%\EdgeWidgets\config.json`. Edits are applied as soon as you save the file. Comments and
+trailing commas are allowed. Coordinates are physical screen pixels (at 125% scaling, 100 logical
+pixels = 125 physical).
+
+```jsonc
+{
+  "closeWidgetsOnExit": true,      // Quit closes the widget windows
+  "widgets": [
+    {
+      "id": "cal",                 // any unique text
+      "name": "Google Calendar",
+      "url": "https://calendar.google.com/calendar/r/day",
+      "edgeProfile": "Default",    // Edge profile folder: Default, Profile 1, ...
+      "titleMatch": "Calendar",    // text in the window title, helps pick the right window
+      "x": 1365, "y": 30, "width": 525, "height": 700,
+      "opacity": 1.0,              // 0.2 to 1
+      "cornerRadius": 12,          // logical pixels, 0 = square
+      "enabled": true,
+      "locked": true,              // always locked until edit mode (M3)
+      "zoom": 1.0, "monitor": "", "refreshMinutes": 0   // stored, used from M3/M4
+    }
+  ]
+}
+```
+
+Changing `url` or `edgeProfile` relaunches the widget; changing position, size, opacity or corners
+applies in place; setting `enabled` to false or removing the entry closes the window.
+
+The manager writes the file through a temp file and keeps `config.json.bak`; if `config.json`
+is broken it falls back to the backup and logs a warning.
+
+Page zoom: press Ctrl+- / Ctrl+= while a widget is focused. Edge remembers zoom per site, so it
+also applies to normal tabs of that site in the same profile.
+
+## How it behaves
+
+- **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.
+- **Desktop layer.** Widgets sit under all normal windows, show over the desktop on Win+D or when
+  you click the desktop, and are restored if minimised.
+- **Self-repair.** If a widget window is closed or Edge crashes, it is relaunched (after 2 s, then
+  5, 15, 30 and 60 s if it keeps failing). If Edge puts its frame back, it is stripped again.
+- **Manager restart.** Widget windows are tagged with their id, so a restarted manager re-adopts
+  them instead of opening duplicates, and closes tagged windows of widgets that no longer exist.
+- Widgets launch one at a time, because Edge runs all windows in one process and the only way to
+  tell which window is new is to compare before and after.
+
+Log: `%APPDATA%\EdgeWidgets\logs\edgewidgets.log`.
+
+## Projects
+
+| Project | What |
+|---|---|
+| `src/EdgeWidgets.Core` | Launcher (`IBrowserLauncher`, `EdgeLauncher`), window finder/styler, desktop layer, widget host and supervisor, config |
+| `src/EdgeWidgets.App` | Tray manager (`EdgeWidgets.exe`) |
+| `src/EdgeWidgets.Spike` | M1 test harness (`selftest`, `manual`, `run`) |
+| `tests/EdgeWidgets.Tests` | Unit tests (`dotnet test EdgeWidgets.slnx`) |
