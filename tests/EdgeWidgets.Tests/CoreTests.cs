@@ -149,3 +149,40 @@ public sealed class EdgeLauncherTests
         Assert.Contains("--window-position=10,20", args);
     }
 }
+
+public sealed class M3Tests
+{
+    [Fact]
+    public void Profiles_are_read_from_local_state_default_first()
+    {
+        var json = """{"profile":{"info_cache":{"Profile 2":{"name":"Work"},"Default":{"name":"Personal"},"Profile 10":{"name":"X"},"Profile 1":{}}}}""";
+        var list = EdgeWidgets.Core.Launching.EdgeProfiles.Parse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)));
+        Assert.Equal(new[] { "Default", "Profile 1", "Profile 2", "Profile 10" }, list.Select(p => p.Directory));
+        Assert.Equal("Personal", list[0].Name);
+        Assert.Equal("Profile 1", list[1].Name); // no name: falls back to the folder
+    }
+
+    [Fact]
+    public void Broken_local_state_still_offers_default()
+    {
+        var list = EdgeWidgets.Core.Launching.EdgeProfiles.Read(Path.Combine(Path.GetTempPath(), "no-such-local-state"));
+        Assert.Equal("Default", Assert.Single(list).Directory);
+    }
+
+    [Theory]
+    [InlineData(1.0, 0)]
+    [InlineData(0.8, -2)]
+    [InlineData(0.67, -4)]
+    [InlineData(1.25, 2)]
+    [InlineData(0.82, -2)]
+    public void Zoom_maps_to_key_presses_from_100_percent(double zoom, int presses) =>
+        Assert.Equal(presses, EdgeWidgets.Core.Windows.ZoomController.PressesFor(zoom));
+
+    [Fact]
+    public void Presets_scale_to_dpi()
+    {
+        var d = EdgeWidgets.Core.Config.WidgetPreset.All[0].ToDefinition(10, 20, 1.25);
+        Assert.Equal((10, 20, 525, 700), (d.X, d.Y, d.Width, d.Height));
+        Assert.StartsWith("https://", d.Url);
+    }
+}

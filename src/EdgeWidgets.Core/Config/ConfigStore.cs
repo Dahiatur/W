@@ -22,6 +22,10 @@ public sealed class ConfigStore
     public string Path { get; }
     public string BackupPath => Path + ".bak";
 
+    /// <summary>Short id that is the same for the same config file in every process (unlike string.GetHashCode).</summary>
+    public string Scope => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(Path).ToLowerInvariant())))[..12];
+
     public ConfigStore(string path) { Path = path; }
 
     public static string DefaultPath => System.IO.Path.Combine(

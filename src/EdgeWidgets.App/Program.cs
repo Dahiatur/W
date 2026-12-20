@@ -12,7 +12,7 @@ internal static class Program
             if (args[i] == "--config" && i + 1 < args.Length) configPath = Path.GetFullPath(args[++i]);
 
         // One manager per config file.
-        string mutexName = "EdgeWidgets.Manager." + configPath.ToLowerInvariant().GetHashCode().ToString("X8");
+        string mutexName = "EdgeWidgets.Manager." + new ConfigStore(configPath).Scope;
         using var mutex = new Mutex(true, mutexName, out bool first);
         if (!first)
         {
@@ -22,7 +22,31 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        using var app = new TrayApp(configPath);
+
+        // Developer aid: render the dialogs to PNG files and exit.
+        int snap = Array.IndexOf(args, "--snapshot-ui");
+        if (snap >= 0 && snap + 1 < args.Length)
+        {
+            string dir = Directory.CreateDirectory(args[snap + 1]).FullName;
+            void Shot(Form f, string name)
+            {
+                f.StartPosition = FormStartPosition.Manual;
+                f.Location = new Point(-5000, -5000);
+                f.Show();
+                Application.DoEvents();
+                using var bmp = new Bitmap(f.Width, f.Height);
+                f.DrawToBitmap(bmp, new Rectangle(Point.Empty, f.Size));
+                bmp.Save(Path.Combine(dir, name + ".png"));
+                f.Close();
+            }
+            var sample = EdgeWidgets.Core.Config.WidgetPreset.All[0].ToDefinition(100, 100, 1.25);
+            Shot(new WidgetEditorDialog(new EdgeWidgets.Core.Config.WidgetDefinition(), isNew: true), "add-dialog");
+            Shot(new WidgetEditorDialog(sample, isNew: false), "edit-dialog");
+            Shot(new EditOverlay(sample, _ => { }, _ => { }, () => { }) { Opacity = 1 }, "edit-overlay");
+            return 0;
+        }
+
+        using var app = new TrayApp(configPath, showManager: args.Contains("--settings"));
         Application.Run(app);
         return 0;
     }

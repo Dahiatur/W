@@ -41,8 +41,11 @@ public sealed class WidgetHost
     public WidgetState State { get; private set; } = WidgetState.Stopped;
     public string Status { get; private set; } = "stopped";
 
-    public WidgetHost(WidgetDefinition def, IBrowserLauncher launcher, WindowFinder finder, DesktopLayer layer, Action<string> log)
+    private readonly string _scope;
+
+    public WidgetHost(WidgetDefinition def, string scope, IBrowserLauncher launcher, WindowFinder finder, DesktopLayer layer, Action<string> log)
     {
+        _scope = scope;
         Definition = def.Clone();
         _launcher = launcher;
         _finder = finder;
@@ -51,6 +54,9 @@ public sealed class WidgetHost
     }
 
     public bool IsLaunching => State == WidgetState.Launching;
+
+    /// <summary>How long the current window has been attached.</summary>
+    public TimeSpan RunningFor => State == WidgetState.Running ? _runningClock.Elapsed : TimeSpan.Zero;
 
     /// <summary>Takes over an existing window (one this manager tagged in an earlier run).</summary>
     public void Adopt(IntPtr hwnd)
@@ -110,7 +116,7 @@ public sealed class WidgetHost
         BrowserWindow? anyNew = null;
         foreach (var w in _finder.Enumerate())
         {
-            if (_snapshot!.Contains(w.Handle) || WidgetMarker.Read(w.Handle) is not null) continue;
+            if (_snapshot!.Contains(w.Handle) || WidgetMarker.IsTagged(w.Handle)) continue;
             if (WindowFinder.IsTabbedBrowserWindow(w.Title)) continue; // the user opened a normal window
             anyNew ??= w;
             if (title is null || w.Title.Contains(title, StringComparison.OrdinalIgnoreCase))
@@ -132,7 +138,7 @@ public sealed class WidgetHost
     private void Attach(IntPtr hwnd)
     {
         Hwnd = hwnd;
-        WidgetMarker.Mark(hwnd, Definition.Id);
+        WidgetMarker.Mark(hwnd, _scope, Definition.Id);
         _insetsMeasured = false;
         _insets = null;
         WindowStyler.StripFrame(hwnd);
@@ -247,6 +253,18 @@ public sealed class WidgetHost
             _log($"geometry changed to {TargetRect}");
             ApplyGeometry();
         }
+    }
+
+    /// <summary>
+    /// Sets the page zoom to the definition's value (see <see cref="ZoomController"/>). Call only
+    /// right after a user action in this app, while it is in the foreground.
+    /// </summary>
+    public bool ApplyZoom()
+    {
+        if (State != WidgetState.Running || !IsWindow(Hwnd)) return false;
+        bool ok = ZoomController.Apply(Hwnd, Definition.Zoom);
+        _log(ok ? $"zoom set to {ZoomController.Snap(Definition.Zoom):P0}" : "could not focus the widget to set zoom");
+        return ok;
     }
 
     /// <summary>Closes the widget window and stops managing it.</summary>

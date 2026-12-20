@@ -3,35 +3,38 @@ using EdgeWidgets.Core.Config;
 using EdgeWidgets.Core.Diagnostics;
 using EdgeWidgets.Core.Launching;
 using EdgeWidgets.Core.Widgets;
-using static EdgeWidgets.Core.Native.NativeMethods;
 
 namespace EdgeWidgets.App;
 
 /// <summary>
-/// The widget manager: no main window, a tray icon, the supervisor tick, and live reload of
-/// config.json. Widgets are always locked; moving and resizing come with edit mode in M3.
+/// The widget manager: tray icon, settings window, edit mode, the supervisor tick and live reload
+/// of config.json. Widgets are locked except in edit mode.
 /// </summary>
 internal sealed class TrayApp : ApplicationContext
 {
     private readonly ConfigStore _store;
     private readonly FileLog _log;
+    private readonly string _logDir;
     private readonly WidgetSupervisor _supervisor;
-    private readonly NotifyIcon? _tray;
+    private readonly NotifyIcon _tray;
+    private readonly ContextMenuStrip _menu = new();
     private readonly System.Windows.Forms.Timer _tick;
     private readonly System.Windows.Forms.Timer _reloadDebounce;
     private readonly FileSystemWatcher _watcher;
-    private readonly ToolStripMenuItem _statusHeader;
-    private readonly string _logDir;
-    private EdgeWidgetsConfig _config;
+    private readonly List<EditOverlay> _overlays = new();
+    private ManagerForm? _manager;
+    private DateTime _ignoreFileChangesUntil;
 
-    public TrayApp(string configPath)
+    public EdgeWidgetsConfig Config { get; private set; }
+
+    public TrayApp(string configPath, bool showManager)
     {
         _store = new ConfigStore(configPath);
         _logDir = Path.Combine(Path.GetDirectoryName(configPath)!, "logs");
         _log = new FileLog(Path.Combine(_logDir, "edgewidgets.log"));
         Log($"--- EdgeWidgets manager starting, config {configPath}");
 
-        _config = LoadConfig(createIfEmpty: true);
+        Config = LoadConfig(createIfEmpty: true) ?? new EdgeWidgetsConfig();
 
         IBrowserLauncher launcher = new EdgeLauncher();
         if (launcher.ExecutablePath is null)
@@ -39,53 +42,45 @@ internal sealed class TrayApp : ApplicationContext
             MessageBox.Show("Microsoft Edge was not found.", "EdgeWidgets", MessageBoxButtons.OK, MessageBoxIcon.Error);
             throw new InvalidOperationException("Edge not found");
         }
-        _supervisor = new WidgetSupervisor(launcher, Log);
+        _supervisor = new WidgetSupervisor(launcher, _store.Scope, Log);
 
-        _statusHeader = new ToolStripMenuItem("Widgets") { Enabled = false };
-        var menu = new ContextMenuStrip();
-        menu.Items.Add(_statusHeader);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Reload config", null, (_, _) => Reload());
-        menu.Items.Add("Open config file", null, (_, _) => Open(_store.Path));
-        menu.Items.Add("Open log folder", null, (_, _) => Open(_logDir));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Quit", null, (_, _) => Quit());
-        menu.Opening += (_, _) => RefreshStatusMenu(menu);
-
-        _tray = new NotifyIcon
-        {
-            Icon = SystemIcons.Application,
-            Text = "EdgeWidgets",
-            ContextMenuStrip = menu,
-            Visible = true,
-        };
+        _menu.Opening += (_, _) => BuildMenu();
+        BuildMenu();
+        _tray = new NotifyIcon { Icon = AppIcon.Create(), Text = "EdgeWidgets", ContextMenuStrip = _menu, Visible = true };
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowManager(); };
 
         _reloadDebounce = new System.Windows.Forms.Timer { Interval = 600 };
         _reloadDebounce.Tick += (_, _) => { _reloadDebounce.Stop(); Reload(); };
-
         _watcher = new FileSystemWatcher(Path.GetDirectoryName(configPath)!, Path.GetFileName(configPath))
         {
             NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
             EnableRaisingEvents = true,
         };
-        // Events arrive on a worker thread; restart the debounce timer on the UI thread.
         var ui = SynchronizationContext.Current!;
-        FileSystemEventHandler changed = (_, _) => ui.Post(_ => { _reloadDebounce.Stop(); _reloadDebounce.Start(); }, null);
-        _watcher.Changed += changed;
-        _watcher.Created += changed;
-        _watcher.Renamed += (_, _) => ui.Post(_ => { _reloadDebounce.Stop(); _reloadDebounce.Start(); }, null);
+        void Changed() => ui.Post(_ =>
+        {
+            if (DateTime.UtcNow < _ignoreFileChangesUntil) return; // our own save
+            _reloadDebounce.Stop();
+            _reloadDebounce.Start();
+        }, null);
+        _watcher.Changed += (_, _) => Changed();
+        _watcher.Created += (_, _) => Changed();
+        _watcher.Renamed += (_, _) => Changed();
 
-        _supervisor.Apply(_config);
-
+        _supervisor.Apply(Config);
         _tick = new System.Windows.Forms.Timer { Interval = 1000 };
-        _tick.Tick += (_, _) => _supervisor.Tick();
+        _tick.Tick += (_, _) => { _supervisor.Tick(); ApplyPendingZoom(); };
         _tick.Start();
         _supervisor.Tick();
+
+        if (showManager || Config.Widgets.Count == 0) ShowManager();
     }
 
     private void Log(string m) => _log.Write(m);
 
-    private EdgeWidgetsConfig LoadConfig(bool createIfEmpty)
+    // ---------- config ----------
+
+    private EdgeWidgetsConfig? LoadConfig(bool createIfEmpty)
     {
         EdgeWidgetsConfig cfg;
         try
@@ -97,57 +92,235 @@ internal sealed class TrayApp : ApplicationContext
         {
             Log($"config error: {ex.Message}");
             _tray?.ShowBalloonTip(5000, "EdgeWidgets", $"config.json has an error and was not applied:\n{ex.Message}", ToolTipIcon.Error);
-            return _config ?? new EdgeWidgetsConfig();
+            return null;
         }
-
         if (createIfEmpty && !File.Exists(_store.Path) && cfg.Widgets.Count == 0)
         {
-            cfg.Widgets.Add(DefaultCalendarWidget());
-            _store.Save(cfg);
+            var wa = Screen.PrimaryScreen!.WorkingArea;
+            double scale = GetDpiForSystem() / 96.0;
+            var preset = WidgetPreset.All[0];
+            var w = preset.ToDefinition(0, 0, scale);
+            w.X = wa.Right - w.Width - (int)(24 * scale);
+            w.Y = wa.Top + (int)(24 * scale);
+            w.Monitor = Screen.PrimaryScreen.DeviceName;
+            cfg.Widgets.Add(w);
+            Save(cfg);
             Log($"created {_store.Path} with a Google Calendar widget");
         }
         return cfg;
     }
 
-    /// <summary>First run: Google Calendar day view at the top right of the primary screen.</summary>
-    private static WidgetDefinition DefaultCalendarWidget()
-    {
-        var wa = Screen.PrimaryScreen!.WorkingArea; // physical pixels (per-monitor DPI aware)
-        double scale = GetDpiForSystem() / 96.0;
-        int w = (int)(420 * scale), h = (int)(560 * scale), m = (int)(24 * scale);
-        return new WidgetDefinition
-        {
-            Name = "Google Calendar",
-            Url = "https://calendar.google.com/calendar/r/day",
-            TitleMatch = "Calendar",
-            EdgeProfile = "Default",
-            X = wa.Right - w - m,
-            Y = wa.Top + m,
-            Width = w,
-            Height = h,
-            Monitor = Screen.PrimaryScreen.DeviceName,
-        };
-    }
-
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetDpiForSystem();
 
-    private void Reload()
+    private void Save(EdgeWidgetsConfig cfg)
     {
-        Log("reloading config");
-        _config = LoadConfig(createIfEmpty: false);
-        _supervisor.Apply(_config);
+        _ignoreFileChangesUntil = DateTime.UtcNow.AddSeconds(2);
+        _store.Save(cfg);
     }
 
-    private void RefreshStatusMenu(ContextMenuStrip menu)
+    /// <summary>Saves the current config and brings the widgets in line with it.</summary>
+    private void Commit()
     {
-        // Remove old per-widget lines (between the header and the first separator).
-        while (menu.Items.Count > 1 && menu.Items[1] is not ToolStripSeparator) menu.Items.RemoveAt(1);
-        var hosts = _supervisor.Hosts.ToList();
-        _statusHeader.Text = hosts.Count == 0 ? "No widgets (edit config file)" : $"Widgets ({hosts.Count})";
-        int i = 1;
-        foreach (var h in hosts)
-            menu.Items.Insert(i++, new ToolStripMenuItem($"  {h.Definition.Name}: {h.Status}") { Enabled = false });
+        Save(Config);
+        _supervisor.Apply(Config);
+        _manager?.Fill();
+    }
+
+    private void Reload()
+    {
+        Log("config file changed, reloading");
+        if (LoadConfig(createIfEmpty: false) is not { } cfg) return;
+        Config = cfg;
+        if (_overlays.Count > 0) SetEditMode(false);
+        _supervisor.Apply(Config);
+        _manager?.Fill();
+    }
+
+    // ---------- widget operations (used by the tray menu and the settings window) ----------
+
+    public string StatusOf(string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null) return "";
+        if (!def.Enabled) return "off";
+        return _supervisor.Get(id)?.Status ?? "starting";
+    }
+
+    public void AddWidget(IWin32Window? owner)
+    {
+        double scale = GetDpiForSystem() / 96.0;
+        var wa = Screen.PrimaryScreen!.WorkingArea;
+        int offset = (int)(32 * scale) * Config.Widgets.Count;
+        var def = new WidgetDefinition { Name = "", Width = (int)(420 * scale), Height = (int)(560 * scale), Zoom = 1.0 };
+        using var dlg = new WidgetEditorDialog(def, isNew: true);
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return;
+        var w = dlg.Result;
+        w.X = Math.Max(wa.Left, wa.Right - w.Width - (int)(24 * scale) - offset);
+        w.Y = Math.Min(wa.Bottom - w.Height, wa.Top + (int)(24 * scale) + offset);
+        w.Monitor = Screen.PrimaryScreen.DeviceName;
+        Config.Widgets.Add(w);
+        Log($"added widget {w.Id} {w.Url}");
+        Commit();
+        if (Math.Abs(w.Zoom - 1.0) > 0.001) _pendingZoom.Add(w.Id);
+    }
+
+    // Zoom for a new or relaunched widget can only be set once its window exists.
+    private readonly HashSet<string> _pendingZoom = new();
+
+    private void ApplyPendingZoom()
+    {
+        foreach (var id in _pendingZoom.ToList())
+        {
+            var host = _supervisor.Get(id);
+            if (host is null) { _pendingZoom.Remove(id); continue; }
+            if (host.State != WidgetState.Running || host.RunningFor < TimeSpan.FromSeconds(3)) continue;
+            host.ApplyZoom();
+            _pendingZoom.Remove(id);
+        }
+    }
+
+    public void EditWidget(string id, IWin32Window? owner)
+    {
+        int i = Config.Widgets.FindIndex(w => w.Id == id);
+        if (i < 0) return;
+        var before = Config.Widgets[i];
+        using var dlg = new WidgetEditorDialog(before, isNew: false);
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return;
+        Config.Widgets[i] = dlg.Result;
+        Commit();
+        if (Math.Abs(before.Zoom - dlg.Result.Zoom) > 0.001 || before.NeedsRelaunch(dlg.Result))
+        {
+            if (!(_supervisor.Get(id)?.ApplyZoom() ?? false)) _pendingZoom.Add(id);
+        }
+    }
+
+    public void RemoveWidget(string id)
+    {
+        Config.Widgets.RemoveAll(w => w.Id == id);
+        Log($"removed widget {id}");
+        Commit();
+    }
+
+    public void SetEnabled(string id, bool enabled)
+    {
+        var w = Config.Widgets.FirstOrDefault(x => x.Id == id);
+        if (w is null || w.Enabled == enabled) return;
+        w.Enabled = enabled;
+        Commit();
+    }
+
+    public void SetAutostart(bool enabled)
+    {
+        if (Autostart.IsEnabled == enabled) return;
+        try { Autostart.Set(enabled); Log($"start with Windows: {enabled}"); }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "EdgeWidgets"); }
+    }
+
+    // ---------- edit mode ----------
+
+    public bool InEditMode => _overlays.Count > 0;
+
+    public void SetEditMode(bool on)
+    {
+        if (on == InEditMode) return;
+        if (on)
+        {
+            var running = Config.Widgets.Where(w => w.Enabled && _supervisor.Get(w.Id)?.State == WidgetState.Running).ToList();
+            if (running.Count == 0)
+            {
+                _tray.ShowBalloonTip(3000, "EdgeWidgets", "No widgets are showing yet.", ToolTipIcon.Info);
+                return;
+            }
+            Log("edit mode on");
+            _supervisor.EditMode = true;
+            foreach (var def in running)
+            {
+                string id = def.Id;
+                var overlay = new EditOverlay(def,
+                    preview: r => Preview(id, r),
+                    commit: r => CommitGeometry(id, r),
+                    done: () => SetEditMode(false));
+                _overlays.Add(overlay);
+                overlay.Show();
+            }
+            _overlays[0].Activate();
+        }
+        else
+        {
+            Log("edit mode off");
+            foreach (var o in _overlays.ToList()) o.Close();
+            _overlays.Clear();
+            _supervisor.EditMode = false;
+        }
+    }
+
+    private void Preview(string id, Rectangle r)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id)?.Clone();
+        if (def is null) return;
+        (def.X, def.Y, def.Width, def.Height) = (r.X, r.Y, r.Width, r.Height);
+        _supervisor.Get(id)?.Update(def);
+    }
+
+    private void CommitGeometry(string id, Rectangle r)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null) return;
+        (def.X, def.Y, def.Width, def.Height) = (r.X, r.Y, r.Width, r.Height);
+        def.Monitor = Screen.FromRectangle(r).DeviceName;
+        Log($"widget {id} moved to {r}");
+        Save(Config);
+        _supervisor.Get(id)?.Update(def);
+    }
+
+    // ---------- tray menu ----------
+
+    private void BuildMenu()
+    {
+
+        _menu.Items.Clear();
+        _menu.Items.Add(new ToolStripMenuItem("EdgeWidgets") { Enabled = false, Font = new Font(_menu.Font, FontStyle.Bold) });
+        foreach (var w in Config.Widgets)
+        {
+            string id = w.Id;
+            var item = new ToolStripMenuItem(w.Name) { Checked = w.Enabled, ToolTipText = StatusOf(id) };
+            item.DropDownItems.Add(new ToolStripMenuItem(StatusOf(id)) { Enabled = false });
+            item.DropDownItems.Add(new ToolStripMenuItem("Show", null, (_, _) => SetEnabled(id, !w.Enabled)) { Checked = w.Enabled });
+            item.DropDownItems.Add("Edit...", null, (_, _) => EditWidget(id, null));
+            item.DropDownItems.Add("Remove", null, (_, _) =>
+            {
+                if (MessageBox.Show($"Remove the widget \"{w.Name}\"?", "EdgeWidgets", MessageBoxButtons.OKCancel) == DialogResult.OK)
+                    RemoveWidget(id);
+            });
+            _menu.Items.Add(item);
+        }
+        _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add("Add widget...", null, (_, _) => AddWidget(null));
+        _menu.Items.Add(new ToolStripMenuItem(InEditMode ? "Finish editing layout" : "Edit layout (move and resize)",
+            null, (_, _) => SetEditMode(!InEditMode)));
+        _menu.Items.Add("Settings...", null, (_, _) => ShowManager());
+        _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => SetAutostart(!Autostart.IsEnabled))
+            { Checked = Autostart.IsEnabled });
+        _menu.Items.Add(new ToolStripSeparator());
+        var advanced = new ToolStripMenuItem("Advanced");
+        advanced.DropDownItems.Add("Open config file", null, (_, _) => Open(_store.Path));
+        advanced.DropDownItems.Add("Open log folder", null, (_, _) => Open(_logDir));
+        advanced.DropDownItems.Add("Reload config", null, (_, _) => Reload());
+        _menu.Items.Add(advanced);
+        _menu.Items.Add("Quit", null, (_, _) => Quit());
+    }
+
+    private void ShowManager()
+    {
+        if (_manager is null || _manager.IsDisposed)
+        {
+            _manager = new ManagerForm(this);
+            _manager.FormClosed += (_, _) => _manager = null;
+            _manager.Show();
+        }
+        if (_manager.WindowState == FormWindowState.Minimized) _manager.WindowState = FormWindowState.Normal;
+        _manager.Activate();
     }
 
     private static void Open(string path)
@@ -158,11 +331,13 @@ internal sealed class TrayApp : ApplicationContext
 
     private void Quit()
     {
-        Log($"quitting, closeWidgets={_config.CloseWidgetsOnExit}");
+        Log($"quitting, closeWidgets={Config.CloseWidgetsOnExit}");
+        SetEditMode(false);
         _tick.Stop();
         _watcher.EnableRaisingEvents = false;
-        _supervisor.Shutdown(_config.CloseWidgetsOnExit);
-        if (_tray is not null) _tray.Visible = false;
+        _supervisor.Shutdown(Config.CloseWidgetsOnExit);
+        _manager?.Close();
+        _tray.Visible = false;
         ExitThread();
     }
 
@@ -174,7 +349,8 @@ internal sealed class TrayApp : ApplicationContext
             _reloadDebounce.Dispose();
             _watcher.Dispose();
             _supervisor.Dispose();
-            _tray?.Dispose();
+            _tray.Dispose();
+            _menu.Dispose();
             _log.Dispose();
         }
         base.Dispose(disposing);

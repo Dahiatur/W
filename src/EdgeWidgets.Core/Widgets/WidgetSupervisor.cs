@@ -19,15 +19,24 @@ public sealed class WidgetSupervisor : IDisposable
     private readonly Action<string> _log;
     private readonly Dictionary<string, WidgetHost> _hosts = new(StringComparer.OrdinalIgnoreCase);
 
-    public WidgetSupervisor(IBrowserLauncher launcher, Action<string> log)
+    private readonly string _scope;
+
+    /// <param name="scope">Identifies this manager's config (see <see cref="ConfigStore.Scope"/>).</param>
+    public WidgetSupervisor(IBrowserLauncher launcher, string scope, Action<string> log)
     {
         _launcher = launcher;
+        _scope = scope;
         _log = log;
         _finder = new WindowFinder(launcher.ProcessNames);
         _layer = new DesktopLayer { Log = log };
     }
 
     public IReadOnlyCollection<WidgetHost> Hosts => _hosts.Values;
+
+    public WidgetHost? Get(string id) => _hosts.TryGetValue(id, out var h) ? h : null;
+
+    /// <summary>See <see cref="DesktopLayer.EditMode"/>.</summary>
+    public bool EditMode { get => _layer.EditMode; set => _layer.EditMode = value; }
 
     /// <summary>Brings the running widgets in line with <paramref name="config"/>.</summary>
     public void Apply(EdgeWidgetsConfig config)
@@ -46,7 +55,7 @@ public sealed class WidgetSupervisor : IDisposable
         // Windows tagged by an earlier run of the manager.
         var tagged = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
         foreach (var w in _finder.Enumerate())
-            if (WidgetMarker.Read(w.Handle) is string id && !tagged.ContainsKey(id))
+            if (WidgetMarker.Read(w.Handle, _scope) is string id && !tagged.ContainsKey(id))
                 tagged[id] = w.Handle;
 
         foreach (var def in wanted.Values)
@@ -56,7 +65,7 @@ public sealed class WidgetSupervisor : IDisposable
                 host.Update(def);
                 continue;
             }
-            host = new WidgetHost(def, _launcher, _finder, _layer, _log);
+            host = new WidgetHost(def, _scope, _launcher, _finder, _layer, _log);
             _hosts[def.Id] = host;
             if (tagged.TryGetValue(def.Id, out var hwnd)) host.Adopt(hwnd);
             else host.RequestStart();

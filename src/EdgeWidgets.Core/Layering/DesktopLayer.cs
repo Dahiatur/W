@@ -29,10 +29,31 @@ public sealed class DesktopLayer : IDisposable
 
     public IReadOnlyCollection<IntPtr> Widgets => _widgets;
 
+    private bool _editMode;
+
+    /// <summary>
+    /// In edit mode every widget is raised above normal windows (so it can be seen while its
+    /// overlay is dragged) and focus changes are ignored. Leaving edit mode sends them back down.
+    /// </summary>
+    public bool EditMode
+    {
+        get => _editMode;
+        set
+        {
+            _editMode = value;
+            foreach (var w in _widgets.ToArray())
+            {
+                if (!IsWindow(w)) continue;
+                if (value) Raise(w); else ToBottom(w);
+            }
+            _raised = false;
+        }
+    }
+
     public void Add(IntPtr hwnd)
     {
         _widgets.Add(hwnd);
-        if (_raised && DesktopIsForeground()) Raise(hwnd);
+        if (_editMode || (_raised && DesktopIsForeground())) Raise(hwnd);
         else ToBottom(hwnd);
     }
 
@@ -76,6 +97,7 @@ public sealed class DesktopLayer : IDisposable
 
     private void OnForeground(IntPtr fg)
     {
+        if (_editMode) return;
         if (IsDesktop(fg))
         {
             // Win+D or a click on the desktop: show widgets over the desktop.

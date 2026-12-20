@@ -12,9 +12,13 @@ public static class WidgetMarker
     private const string PropName = "EdgeWidgets.WidgetId";
     private const string AtomPrefix = "EdgeWidgets:";
 
-    public static void Mark(IntPtr hwnd, string widgetId)
+    /// <summary>
+    /// Tags the window. <paramref name="scope"/> identifies the manager's config file, so two
+    /// managers with different configs never adopt or close each other's widgets.
+    /// </summary>
+    public static void Mark(IntPtr hwnd, string scope, string widgetId)
     {
-        ushort atom = GlobalAddAtom(AtomPrefix + widgetId);
+        ushort atom = GlobalAddAtom(AtomPrefix + scope + ":" + widgetId);
         if (atom != 0) SetProp(hwnd, PropName, new IntPtr(atom));
     }
 
@@ -23,15 +27,28 @@ public static class WidgetMarker
         if (IsWindow(hwnd)) RemoveProp(hwnd, PropName);
     }
 
-    /// <summary>The widget id the window was tagged with, or null.</summary>
-    public static string? Read(IntPtr hwnd)
+    /// <summary>The widget id the window was tagged with by a manager of <paramref name="scope"/>, or null.</summary>
+    public static string? Read(IntPtr hwnd, string scope)
+    {
+        var (s, id) = ReadAny(hwnd);
+        // Tags without a scope come from M2 builds, which only ever used one config.
+        return s == scope || s == "" ? id : null;
+    }
+
+    /// <summary>True if any EdgeWidgets manager owns the window.</summary>
+    public static bool IsTagged(IntPtr hwnd) => ReadAny(hwnd).Id is not null;
+
+    private static (string? Scope, string? Id) ReadAny(IntPtr hwnd)
     {
         IntPtr v = GetProp(hwnd, PropName);
-        if (v == IntPtr.Zero) return null;
+        if (v == IntPtr.Zero) return (null, null);
         var sb = new StringBuilder(256);
         uint n = GlobalGetAtomName((ushort)v.ToInt64(), sb, sb.Capacity);
-        if (n == 0) return null;
+        if (n == 0) return (null, null);
         string s = sb.ToString();
-        return s.StartsWith(AtomPrefix, StringComparison.Ordinal) ? s[AtomPrefix.Length..] : null;
+        if (!s.StartsWith(AtomPrefix, StringComparison.Ordinal)) return (null, null);
+        string rest = s[AtomPrefix.Length..];
+        int colon = rest.IndexOf(':');
+        return colon < 0 ? ("", rest) : (rest[..colon], rest[(colon + 1)..]);
     }
 }
