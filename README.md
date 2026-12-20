@@ -5,7 +5,9 @@ Microsoft Edge profile so you stay signed in. Each widget is an Edge app window 
 that the manager strips of its frame, clips to the page area, hides from the taskbar and Alt-Tab,
 and keeps on the desktop layer.
 
-Status: **M3 (UX)**. Left-click the tray icon for the settings window (add, edit, remove, turn widgets\non and off, start with Windows). **Edit layout** shows a handle over each widget: drag to move, drag\nedges to resize, then Done (or Esc). Outside edit mode widgets are locked. M1 findings: [FINDINGS.md](FINDINGS.md).
+Status: **M3 (UX)**. Left-click the tray icon for the settings window (add, edit, remove, turn widgets
+on and off, start with Windows). **Edit layout** shows a handle over each widget: drag to move, drag
+edges to resize, then Done (or Esc). Outside edit mode widgets are locked. M1 findings: [FINDINGS.md](FINDINGS.md).
 
 ## Build and run
 
