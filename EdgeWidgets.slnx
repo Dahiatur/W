@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/EdgeWidgets.Core/EdgeWidgets.Core.csproj" />
+    <Project Path="src/EdgeWidgets.Spike/EdgeWidgets.Spike.csproj" />
+  </Folder>
+</Solution>
