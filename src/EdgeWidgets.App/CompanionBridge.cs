@@ -20,6 +20,7 @@ internal sealed class CompanionBridge : IDisposable
     private readonly System.Windows.Forms.Timer _refreshTimer;
     private readonly Dictionary<string, (BridgeConnection Conn, int TabId)> _map = new();
     private readonly Dictionary<string, DateTime> _lastRefresh = new();
+    private readonly HashSet<string> _failed = new();
 
     public CompanionBridge(string scope, WidgetSupervisor supervisor, Func<EdgeWidgetsConfig> config, FileLog log)
     {
@@ -54,12 +55,33 @@ internal sealed class CompanionBridge : IDisposable
 
     public int LinkedCount => _map.Count;
 
+    /// <summary>True while the widget's page is on an error page (offline, DNS, ...).</summary>
+    public bool HasFailed(string widgetId) => _failed.Contains(widgetId);
+
+    /// <summary>Reloads every linked widget in the background (e.g. after the PC wakes up).</summary>
+    public int ReloadAll()
+    {
+        int n = 0;
+        foreach (var id in _map.Keys.ToList())
+            if (TryReload(id)) n++;
+        return n;
+    }
+
     private void OnMessage(BridgeConnection conn, BridgeMessage msg)
     {
         if (msg.Type == "tabs" && msg.Tabs is not null)
         {
             conn.Tabs = msg.Tabs;
             Rematch();
+            foreach (var (id, link) in _map)
+                if (link.Conn == conn && conn.Tabs.Any(t => t.TabId == link.TabId && t.Status == "complete") && _failed.Remove(id))
+                    _log.Info($"[{id}] page loaded again");
+        }
+        else if (msg.Type == "loadFailed" && msg.TabId is int tab)
+        {
+            var id = _map.FirstOrDefault(kv => kv.Value.Conn == conn && kv.Value.TabId == tab).Key;
+            if (id is not null && _failed.Add(id))
+                _log.Warn($"[{id}] page failed to load ({msg.Error}); the extension retries when the network is back");
         }
         else if (msg.Type == "done" && msg.Ok == false)
         {

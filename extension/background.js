@@ -8,6 +8,8 @@
 const HOST = "com.edgewidgets.bridge";
 let port = null;
 const appliedCss = new Map(); // tabId -> css currently inserted
+const widgetTabs = new Set(); // tabs the app has told us are widgets
+const failedTabs = new Set(); // widget tabs whose page failed to load (offline, DNS, ...)
 
 function connect() {
   if (port) return;
@@ -64,6 +66,7 @@ async function onHostMessage(msg) {
 }
 
 async function apply({ tabId, zoom, css }) {
+  widgetTabs.add(tabId);
   if (typeof zoom === "number" && zoom > 0) {
     await chrome.tabs.setZoomSettings(tabId, { mode: "automatic", scope: "per-tab" });
     const current = await chrome.tabs.getZoom(tabId);
@@ -84,12 +87,38 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (info.status === "loading") appliedCss.delete(tabId);
   if (info.status === "complete" || info.title !== undefined) reportSoon();
 });
-chrome.tabs.onRemoved.addListener((tabId) => { appliedCss.delete(tabId); reportSoon(); });
+chrome.tabs.onRemoved.addListener((tabId) => {
+  appliedCss.delete(tabId);
+  widgetTabs.delete(tabId);
+  failedTabs.delete(tabId);
+  reportSoon();
+});
+
+// A widget left on an error page (e.g. "No internet" after sleep) is reloaded once the network is
+// back, so it doesn't sit there until someone notices. Only tabs the app named are touched.
+chrome.webNavigation.onErrorOccurred.addListener((d) => {
+  if (d.frameId !== 0 || !widgetTabs.has(d.tabId)) return;
+  if (d.error === "net::ERR_ABORTED") return; // cancelled by the page itself, not a failure
+  failedTabs.add(d.tabId);
+  send({ type: "loadFailed", tabId: d.tabId, error: d.error });
+});
+chrome.webNavigation.onCompleted.addListener((d) => {
+  if (d.frameId === 0) failedTabs.delete(d.tabId);
+});
+
+async function retryFailed() {
+  if (failedTabs.size === 0 || !navigator.onLine) return;
+  for (const tabId of [...failedTabs]) {
+    failedTabs.delete(tabId); // a new failure adds it back
+    try { await chrome.tabs.reload(tabId); } catch (e) { widgetTabs.delete(tabId); }
+  }
+}
+self.addEventListener("online", () => setTimeout(retryFailed, 2000));
 chrome.windows.onCreated.addListener(reportSoon);
 chrome.windows.onRemoved.addListener(reportSoon);
 
 chrome.alarms.create("reconnect", { periodInMinutes: 1 });
-chrome.alarms.onAlarm.addListener(() => { if (!port) connect(); else report(); });
+chrome.alarms.onAlarm.addListener(() => { if (!port) connect(); else report(); retryFailed(); });
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 connect();

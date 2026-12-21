@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
   "name": "EdgeWidgets companion",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Lets the EdgeWidgets desktop app zoom, style and refresh its widget windows without touching your normal tabs.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA92eDNMlTA/jJX10iKxUxMOLiu+pHEHpACbLieusWqXKTlRE7A/5uA3fF9ZsSPwcl2nkHYB6ycy5DHVzshzPSWMyKI1ZoTtPANekS9B9UYrVe507lVybMv24orRtS9OJxV6mjqEz2Rn2IMUmhjN7wJ2iPIY9XNSO0WcQhGlEO+2OXjXqKp3FG4CWQwYqQwEMUpr7CxofNfh85u05dF9ANfQrxCY36MwvooSetGujhZlAA1MOJMoVFSLJp3zqwvc7RTYtQ2At/rnlioVY9GELiPY79EK1fOX/D5vZmPvxQZRaUGgkckE144DFmMWW2Vi5tsqTDoXXdEZ/cDioCgFvA3wIDAQAB",
   "background": { "service_worker": "background.js" },
-  "permissions": ["nativeMessaging", "tabs", "scripting", "alarms"],
+  "permissions": ["nativeMessaging", "tabs", "scripting", "alarms", "webNavigation"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "icons": { "128": "icon128.png" }
 }

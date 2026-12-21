@@ -12,6 +12,7 @@ internal sealed class ManagerForm : Form
         Dock = DockStyle.Fill, CheckBoxes = true,
     };
     private readonly Button _edit, _remove;
+    private readonly Label _extStatus = new() { AutoSize = true, ForeColor = SystemColors.GrayText };
     private readonly CheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 1000 };
     private bool _filling, _shown;
@@ -67,6 +68,11 @@ internal sealed class ManagerForm : Form
         buttons.Controls.AddRange(new Control[] { add, _edit, _remove, layout, _autostart });
         var closeRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
         closeRow.Controls.Add(close);
+        var extButton = new Button { Text = "Edge extension...", AutoSize = true };
+        extButton.Click += (_, _) => _app.ShowExtensionSetup();
+        closeRow.Controls.Add(extButton);
+        _extStatus.Margin = new Padding(0, 8, 12, 0);
+        closeRow.Controls.Add(_extStatus);
 
         Controls.Add(_list);
         Controls.Add(buttons);
@@ -76,6 +82,7 @@ internal sealed class ManagerForm : Form
         _refresh.Tick += (_, _) => RefreshStatus();
         _refresh.Start();
         Fill();
+        _extStatus.Text = _app.ExtensionStatus;
     }
 
     private WidgetDefinition? Selected =>
@@ -112,6 +119,7 @@ internal sealed class ManagerForm : Form
                 if (item.SubItems[4].Text != s) item.SubItems[4].Text = s;
             }
         if (_autostart.Checked != Autostart.IsEnabled) _autostart.Checked = Autostart.IsEnabled;
+        if (_extStatus.Text != _app.ExtensionStatus) _extStatus.Text = _app.ExtensionStatus;
     }
 
     private void UpdateButtons() => _edit.Enabled = _remove.Enabled = Selected is not null;

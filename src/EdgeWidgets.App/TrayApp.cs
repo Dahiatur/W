@@ -28,6 +28,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly System.Windows.Forms.Timer _reloadDebounce;
     private readonly System.Windows.Forms.Timer _displayDebounce;
     private readonly EventHandler _onDisplayChanged;
+    private readonly PowerModeChangedEventHandler _onPowerModeChanged;
+    private readonly System.Windows.Forms.Timer _resumeDelay;
     private readonly ShellMessageWindow _shellWindow;
     private readonly FileSystemWatcher _watcher;
     private readonly List<EditOverlay> _overlays = new();
@@ -127,6 +129,29 @@ internal sealed class TrayApp : ApplicationContext
             catch (Exception ex) { _log.Error("DisplaySettingsChanged post error", ex); }
         }, null);
         SystemEvents.DisplaySettingsChanged += _onDisplayChanged;
+        _resumeDelay = new System.Windows.Forms.Timer { Interval = 15_000 };
+        _resumeDelay.Tick += (_, _) =>
+        {
+            _resumeDelay.Stop();
+            try
+            {
+                int n = _bridge.ReloadAll();
+                _log.Info(n > 0 ? $"woke from sleep: refreshed {n} widget(s) in the background"
+                                : "woke from sleep: no widgets linked to the extension, nothing refreshed");
+            }
+            catch (Exception ex) { _log.Error("resume refresh error", ex); }
+        };
+        _onPowerModeChanged = (_, e) =>
+        {
+            if (e.Mode != PowerModes.Resume) return;
+            ui.Post(_ =>
+            {
+                // Give Wi-Fi a moment to reconnect before reloading.
+                _resumeDelay.Stop();
+                _resumeDelay.Start();
+            }, null);
+        };
+        SystemEvents.PowerModeChanged += _onPowerModeChanged;
         _shellWindow = new ShellMessageWindow(_store.Scope, OnExplorerRestarted, () => Quit(closeWidgetsOverride: true));
         _shellWindow.HotkeyPressed = () =>
         {
@@ -317,7 +342,9 @@ internal sealed class TrayApp : ApplicationContext
         var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
         if (def is null) return "";
         if (!def.Enabled) return "off";
-        return _supervisor.Get(id)?.Status ?? "starting";
+        string status = _supervisor.Get(id)?.Status ?? "starting";
+        if (_bridge.HasFailed(id)) return "page failed to load; retrying when online";
+        return _bridge.IsLinked(id) ? status + " (extension)" : status;
     }
 
     public void AddWidget(IWin32Window? owner)
@@ -408,6 +435,10 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     public void ShowExtensionSetup() => ExtensionSetupDialog.ShowFor(_bridge);
+
+    public string ExtensionStatus => _bridge.IsConnected
+        ? $"Edge extension: connected, {_bridge.LinkedCount} widget(s) linked"
+        : "Edge extension: not set up (optional)";
 
     public void SetAutostart(bool enabled)
     {
@@ -579,6 +610,7 @@ internal sealed class TrayApp : ApplicationContext
         _clipTick.Stop();
         _displayDebounce.Stop();
         SystemEvents.DisplaySettingsChanged -= _onDisplayChanged;
+        SystemEvents.PowerModeChanged -= _onPowerModeChanged;
         _watcher.EnableRaisingEvents = false;
         _supervisor.Shutdown(closeWidgets);
         _manager?.Close();
@@ -591,10 +623,12 @@ internal sealed class TrayApp : ApplicationContext
         if (disposing)
         {
             SystemEvents.DisplaySettingsChanged -= _onDisplayChanged;
+        SystemEvents.PowerModeChanged -= _onPowerModeChanged;
             _shellWindow.Dispose();
             _tick.Dispose();
             _updateTimer?.Dispose();
             _bridge.Dispose();
+            _resumeDelay.Dispose();
             _clipTick.Dispose();
             _reloadDebounce.Dispose();
             _displayDebounce.Dispose();

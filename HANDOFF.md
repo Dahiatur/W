@@ -26,7 +26,8 @@ Out of scope for now: cross-platform, cloud sync, marketplace, other browsers (t
 | M5 | Edit layout snapping/nudging/overhang, manual "Refresh now", clean uninstall (`--close-widgets`), Explorer restart recovery | Done |
 | M6 | Peek shortcut (`peekHotkey`, default Win+Ctrl+W): widgets on top until another window is clicked or the shortcut is pressed again | Done |
 | M7 | Releases: tag `v*.*.*` triggers .github/workflows/release.yml (tests, both installers, GitHub release). Daily update check (`checkForUpdates`) against the latest release; tray links to the release page, never auto-installs | Done (v0.7.0 released) |
-| M8 | Companion Edge extension (`extension/`, MV3) + native messaging bridge: per-tab zoom, per-widget `css`, background reload, `refreshMinutes`; tray setup guide | Done (pending owner review) |
+| M8 | Companion Edge extension (`extension/`, MV3) + native messaging bridge: per-tab zoom, per-widget `css`, background reload, `refreshMinutes`; tray setup guide | Done (v0.8.0 released) |
+| M9 | Self-recovery: background reload of linked widgets 15 s after resume (`PowerModeChanged`); extension retries widget tabs that hit a load error when `online` fires or on the 1-minute alarm; status and extension row in the settings window | Done (pending owner review) |
 
 ### M5 status & future ideas
 

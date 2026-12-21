@@ -104,7 +104,14 @@ also applies to normal tabs of that site in the same profile.
   app names and doesn't read page content. Widgets are matched to tabs by window title, so two widgets
   showing exactly the same title may swap settings. Without the extension everything else works as
   before. If you zoomed a widget before installing it, press Ctrl+0 in a normal tab of that site once to
-  reset Edge's remembered zoom there.
+  reset Edge's remembered zoom there. After updating EdgeWidgets, click **Reload** on the extension in
+  `edge://extensions` (or restart Edge) so Edge picks up the new extension files.
+- **Recovery after sleep and network drops (needs the extension).** About 15 seconds after the PC wakes
+  up, linked widgets reload in the background so they don't show stale data. A widget whose page fails
+  to load (no internet, DNS error) is reloaded automatically once Windows reports the network is back,
+  and the settings window shows "page failed to load; retrying when online" until it does. Widgets
+  linked to the extension show "(extension)" in their status, and the settings window shows whether the
+  extension is connected.
 - **Updates.** Once a day (first check a minute after start) EdgeWidgets asks GitHub for the latest release. If it's newer, a notification appears and the tray menu shows **Update available**, which opens the release page; nothing is downloaded or installed automatically. **Advanced > Check for updates now** checks on demand. Set `checkForUpdates` to false to turn it off. The request carries no personal data.
 - **Peek shortcut.** Press **Win+Ctrl+W** (or tray > Show widgets on top) to bring every widget above your open windows and focus the first one. Press it again, or click any other window, to send them back; focus returns to the window you were using. Change it with `peekHotkey` in the config (for example `"Ctrl+Alt+F9"`, or `"none"` to turn it off). If another app already owns the shortcut, the log says so.
 - **Edit layout snapping & nudging.** Dragging or resizing in Edit layout snaps to monitor working-area edges, a 24 logical-px screen margin, and other widgets (aligned edges and a 12 logical-px gap); hold `Alt` to move freely. Arrow keys nudge by 1 px (`Shift+Arrow` by 10 px, `Ctrl+Arrow` to resize), and small intentional edge overhangs (up to 32 logical px) are preserved across restarts.
