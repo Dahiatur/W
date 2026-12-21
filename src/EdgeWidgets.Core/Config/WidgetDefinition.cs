@@ -43,8 +43,17 @@ public sealed class WidgetDefinition
     /// <summary>Locked widgets cannot be moved or resized (edit mode comes in M3).</summary>
     public bool Locked { get; set; } = true;
 
-    /// <summary>Reload the page every N minutes. 0 = never.</summary>
+    /// <summary>
+    /// Reload the page every N minutes. 0 = never. Needs the companion extension, which reloads
+    /// in the background; without it this is ignored (a keyboard reload would steal focus).
+    /// </summary>
     public int RefreshMinutes { get; set; }
+
+    /// <summary>
+    /// Extra CSS for the page, such as rules that hide a sidebar in a narrow widget. Needs the
+    /// companion extension. Applies to the widget only, never to normal tabs.
+    /// </summary>
+    public string Css { get; set; } = "";
 
     [JsonIgnore]
     public bool HasGeometry => Width > 0 && Height > 0;

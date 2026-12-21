@@ -13,6 +13,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Edge starts us as the companion extension's native messaging host.
+        if (EdgeWidgets.Core.Bridge.BridgeRegistration.IsNativeHostLaunch(args))
+            return RunNativeHost();
+
         string configPath = ConfigStore.DefaultPath;
         LogLevel? cliLogLevel = null;
         bool closeWidgets = false;
@@ -85,6 +89,28 @@ internal static class Program
         using var app = new TrayApp(configPath, showManager: args.Contains("--settings"), log: log, cliLogLevel: cliLogLevel);
         Application.Run(app);
         return 0;
+    }
+
+    private static int RunNativeHost()
+    {
+        FileLog? log = null;
+        try
+        {
+            string dir = Path.Combine(Path.GetDirectoryName(ConfigStore.DefaultPath)!, "logs");
+            Directory.CreateDirectory(dir);
+            log = new FileLog(Path.Combine(dir, "bridge-host.log"), LogLevel.Info);
+            log.Info($"--- native host started (pid {Environment.ProcessId})");
+            using var stdin = Console.OpenStandardInput();
+            using var stdout = Console.OpenStandardOutput();
+            new EdgeWidgets.Core.Bridge.NativeHostRelay(stdin, stdout, m => log.Info(m)).Run();
+            log.Info("Edge closed the connection; exiting");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            log?.Error("native host failed", ex);
+            return 1;
+        }
     }
 
     private static int CloseRunningWidgets(string configPath, string? installDir)

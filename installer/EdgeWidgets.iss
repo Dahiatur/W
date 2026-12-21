@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.7.0"
+  #define MyAppVersion "0.8.0"
 #endif
 #ifndef SelfContained
   #define SelfContained "0"
@@ -40,6 +40,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[UninstallDelete]
+Type: files; Name: "{localappdata}\EdgeWidgets\bridge\com.edgewidgets.bridge.json"
+Type: dirifempty; Name: "{localappdata}\EdgeWidgets\bridge"
+Type: dirifempty; Name: "{localappdata}\EdgeWidgets"
 
 [Icons]
 Name: "{autoprograms}\EdgeWidgets"; Filename: "{app}\EdgeWidgets.exe"
@@ -115,6 +121,8 @@ begin
       if (CompareText(RunVal, InstalledExe) = 0) or (CompareText(RunVal, ExpandConstant('{app}\EdgeWidgets.exe')) = 0) then
         RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'EdgeWidgets');
     end;
+    // The companion extension's native messaging host registration (written by the manager).
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Microsoft\Edge\NativeMessagingHosts\com.edgewidgets.bridge');
   end;
 end;
 

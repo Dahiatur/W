@@ -535,3 +535,112 @@ public sealed class UpdateCheckerTests
         Assert.Equal(new Version(a, b, c), v);
     }
 }
+
+public sealed class BridgeTests
+{
+    [Fact]
+    public void Native_message_framing_round_trips()
+    {
+        var ms = new MemoryStream();
+        EdgeWidgets.Core.Bridge.NativeMessageFraming.Write(ms, "{\"type\":\"report\",\"x\":\"é\"}");
+        Assert.Equal(4 + System.Text.Encoding.UTF8.GetByteCount("{\"type\":\"report\",\"x\":\"é\"}"), ms.Length);
+        ms.Position = 0;
+        Assert.Equal("{\"type\":\"report\",\"x\":\"é\"}", EdgeWidgets.Core.Bridge.NativeMessageFraming.Read(ms));
+        Assert.Null(EdgeWidgets.Core.Bridge.NativeMessageFraming.Read(ms)); // end of stream
+    }
+
+    [Fact]
+    public void Messages_use_camel_case_and_skip_nulls()
+    {
+        string json = EdgeWidgets.Core.Bridge.BridgeMessage.Apply(7, 0.8, "a{}").Serialize();
+        Assert.Equal("{\"type\":\"apply\",\"tabId\":7,\"zoom\":0.8,\"css\":\"a{}\"}", json);
+        var m = EdgeWidgets.Core.Bridge.BridgeMessage.Parse("{\"type\":\"tabs\",\"tabs\":[{\"tabId\":3,\"windowId\":9,\"title\":\"T\",\"url\":\"https://x\",\"status\":\"complete\"}]}");
+        Assert.Equal(3, Assert.Single(m!.Tabs!).TabId);
+        Assert.Null(EdgeWidgets.Core.Bridge.BridgeMessage.Parse("not json"));
+    }
+
+    [Fact]
+    public void Tabs_match_widgets_by_exact_title_once_each()
+    {
+        var tabs = new[]
+        {
+            new EdgeWidgets.Core.Bridge.BridgeTab(1, 10, "Google Calendar - Monday", "https://calendar.google.com", "complete"),
+            new EdgeWidgets.Core.Bridge.BridgeTab(2, 11, "Google Calendar - Monday", "https://calendar.google.com", "complete"),
+            new EdgeWidgets.Core.Bridge.BridgeTab(3, 12, "Tasks", "https://tasks.google.com", "complete"),
+        };
+        var map = EdgeWidgets.Core.Bridge.BridgeMatcher.Match(
+            new[] { ("cal1", "Google Calendar - Monday"), ("cal2", "Google Calendar - Monday"), ("keep", "Keep"), ("blank", "") }, tabs);
+        Assert.Equal(1, map["cal1"].TabId);
+        Assert.Equal(2, map["cal2"].TabId);
+        Assert.False(map.ContainsKey("keep"));
+        Assert.False(map.ContainsKey("blank"));
+    }
+
+    [Fact]
+    public void Host_manifest_only_allows_our_extension()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(EdgeWidgets.Core.Bridge.BridgeRegistration.BuildManifest(@"C:\x\EdgeWidgets.exe"));
+        var r = doc.RootElement;
+        Assert.Equal("com.edgewidgets.bridge", r.GetProperty("name").GetString());
+        Assert.Equal("stdio", r.GetProperty("type").GetString());
+        Assert.Equal(@"C:\x\EdgeWidgets.exe", r.GetProperty("path").GetString());
+        Assert.Equal("chrome-extension://fjhajepgokmmcbbcapcofjdjfelfbfeb/", Assert.Single(r.GetProperty("allowed_origins").EnumerateArray()).GetString());
+        Assert.True(EdgeWidgets.Core.Bridge.BridgeRegistration.IsNativeHostLaunch(new[] { "chrome-extension://fjhajepgokmmcbbcapcofjdjfelfbfeb/", "--parent-window=0" }));
+        Assert.False(EdgeWidgets.Core.Bridge.BridgeRegistration.IsNativeHostLaunch(new[] { "--settings" }));
+    }
+
+    [Fact]
+    public void Extension_id_matches_the_manifest_key()
+    {
+        string dir = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(dir, "EdgeWidgets.slnx"))) dir = Path.GetDirectoryName(dir)!;
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "extension", "manifest.json")));
+        byte[] key = Convert.FromBase64String(doc.RootElement.GetProperty("key").GetString()!);
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(key);
+        string id = string.Concat(hash.Take(16).Select(b => $"{(char)('a' + (b >> 4))}{(char)('a' + (b & 15))}"));
+        Assert.Equal(EdgeWidgets.Core.Bridge.BridgeNames.ExtensionId, id);
+    }
+
+    [Fact]
+    public async Task Relay_carries_messages_between_extension_and_manager()
+    {
+        string scope = "test" + Guid.NewGuid().ToString("N")[..8];
+        using var server = new EdgeWidgets.Core.Bridge.BridgeServer(scope);
+        var received = new TaskCompletionSource<EdgeWidgets.Core.Bridge.BridgeMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connected = new TaskCompletionSource<EdgeWidgets.Core.Bridge.BridgeConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.MessageReceived += (c, m) => { connected.TrySetResult(c); if (m.Type == "tabs") received.TrySetResult(m); };
+        server.Start();
+
+        // Edge's side: we write to the relay's stdin and read its stdout.
+        var toRelay = new System.IO.Pipes.AnonymousPipeServerStream(System.IO.Pipes.PipeDirection.Out);
+        var relayIn = new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.In, toRelay.ClientSafePipeHandle);
+        var fromRelay = new System.IO.Pipes.AnonymousPipeServerStream(System.IO.Pipes.PipeDirection.In);
+        var relayOut = new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.Out, fromRelay.ClientSafePipeHandle);
+        var relay = new EdgeWidgets.Core.Bridge.NativeHostRelay(relayIn, relayOut);
+        var relayTask = Task.Run(relay.Run);
+
+        // The relay asks the extension to report once it reaches a manager.
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        string? first;
+        do { first = await Task.Run(() => EdgeWidgets.Core.Bridge.NativeMessageFraming.Read(fromRelay)); }
+        while (first is not null && !first.Contains("report") && DateTime.UtcNow < deadline);
+        Assert.Contains("\"report\"", first);
+
+        // Give the relay time to connect to our test pipe as well (it may have found another manager first).
+        await Task.Delay(3500);
+        EdgeWidgets.Core.Bridge.NativeMessageFraming.Write(toRelay,
+            "{\"type\":\"tabs\",\"tabs\":[{\"tabId\":5,\"windowId\":1,\"title\":\"no-such-widget-" + scope + "\",\"url\":\"https://x\",\"status\":\"complete\"}]}");
+        var msg = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(5, msg.Tabs![0].TabId);
+
+        var conn = await connected.Task;
+        Assert.True(conn.Send(EdgeWidgets.Core.Bridge.BridgeMessage.Reload(5)));
+        string? back;
+        do { back = await Task.Run(() => EdgeWidgets.Core.Bridge.NativeMessageFraming.Read(fromRelay)); }
+        while (back is not null && !back.Contains("reload"));
+        Assert.Equal("{\"type\":\"reload\",\"tabId\":5}", back);
+
+        toRelay.Dispose(); // Edge closing stdin ends the relay
+        await relayTask.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+}

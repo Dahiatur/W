@@ -94,6 +94,17 @@ also applies to normal tabs of that site in the same profile.
 ## How it behaves
 
 - **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.
+- **Companion Edge extension (optional).** Tray > **Set up Edge extension...** explains how to load the
+  folder `extension` (installed next to EdgeWidgets.exe) in `edge://extensions` with Developer mode on,
+  once per Edge profile your widgets use. With it, each widget's zoom applies to that widget only (not
+  to normal tabs of the same site), **Custom CSS** in the widget dialog is applied to the page, **Refresh
+  every N minutes** works, and **Refresh now** reloads in the background without taking focus. The
+  extension talks to EdgeWidgets through Edge native messaging (EdgeWidgets registers itself under
+  `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.edgewidgets.bridge`); it only acts on tabs the
+  app names and doesn't read page content. Widgets are matched to tabs by window title, so two widgets
+  showing exactly the same title may swap settings. Without the extension everything else works as
+  before. If you zoomed a widget before installing it, press Ctrl+0 in a normal tab of that site once to
+  reset Edge's remembered zoom there.
 - **Updates.** Once a day (first check a minute after start) EdgeWidgets asks GitHub for the latest release. If it's newer, a notification appears and the tray menu shows **Update available**, which opens the release page; nothing is downloaded or installed automatically. **Advanced > Check for updates now** checks on demand. Set `checkForUpdates` to false to turn it off. The request carries no personal data.
 - **Peek shortcut.** Press **Win+Ctrl+W** (or tray > Show widgets on top) to bring every widget above your open windows and focus the first one. Press it again, or click any other window, to send them back; focus returns to the window you were using. Change it with `peekHotkey` in the config (for example `"Ctrl+Alt+F9"`, or `"none"` to turn it off). If another app already owns the shortcut, the log says so.
 - **Edit layout snapping & nudging.** Dragging or resizing in Edit layout snaps to monitor working-area edges, a 24 logical-px screen margin, and other widgets (aligned edges and a 12 logical-px gap); hold `Alt` to move freely. Arrow keys nudge by 1 px (`Shift+Arrow` by 10 px, `Ctrl+Arrow` to resize), and small intentional edge overhangs (up to 32 logical px) are preserved across restarts.

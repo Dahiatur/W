@@ -25,8 +25,8 @@ Out of scope for now: cross-platform, cloud sync, marketplace, other browsers (t
 | M4 | Polish: per-monitor DPI and multi-monitor layouts, presets, logging/crash handlers, Inno Setup installer, DWM backdrop fix | Done and pushed |
 | M5 | Edit layout snapping/nudging/overhang, manual "Refresh now", clean uninstall (`--close-widgets`), Explorer restart recovery | Done |
 | M6 | Peek shortcut (`peekHotkey`, default Win+Ctrl+W): widgets on top until another window is clicked or the shortcut is pressed again | Done |
-| M7 | Releases: tag `v*.*.*` triggers .github/workflows/release.yml (tests, both installers, GitHub release). Daily update check (`checkForUpdates`) against the latest release; tray links to the release page, never auto-installs | Done (pending owner review) |
-| M8 | Companion Edge extension (compact CSS, per-widget zoom, background refresh) | Planned |
+| M7 | Releases: tag `v*.*.*` triggers .github/workflows/release.yml (tests, both installers, GitHub release). Daily update check (`checkForUpdates`) against the latest release; tray links to the release page, never auto-installs | Done (v0.7.0 released) |
+| M8 | Companion Edge extension (`extension/`, MV3) + native messaging bridge: per-tab zoom, per-widget `css`, background reload, `refreshMinutes`; tray setup guide | Done (pending owner review) |
 
 ### M5 status & future ideas
 
@@ -49,6 +49,16 @@ Needs a real second monitor (ideally at a different DPI than 125%) to verify liv
 
 ## Key findings (read before changing window code)
 
+- **Companion bridge (M8).** Edge starts `EdgeWidgets.exe chrome-extension://<id>/ --parent-window=0`
+  (no custom args are possible), so `Program` detects the `chrome-extension://` argument and runs
+  `NativeHostRelay`, which connects to every `\\.\pipe\EdgeWidgets.Bridge.<scope>` it finds and relays
+  JSON lines both ways. The manager (`CompanionBridge`) matches tabs to widgets by exact window
+  title. The extension id is fixed by the `key` in `extension/manifest.json` (a test checks it);
+  the private key was discarded, which is fine for an unpacked extension. Per-tab zoom
+  (`setZoomSettings` scope `per-tab`) resets on navigation, so the extension re-reports on every
+  load and the manager re-applies. Branded Edge ignores `--load-extension` unless started with
+  `--disable-features=DisableLoadExtensionCommandLineSwitch` (used only for testing with a scratch
+  `--user-data-dir`); real users load it unpacked by hand.
 - **Peek (M6).** `DesktopLayer.Peek()` raises all widgets to topmost and focuses the first one, so
   the existing foreground hook ends the peek as soon as another window is activated. Focusing an
   Edge window clears its topmost flag, which is fine because it is then the active window.

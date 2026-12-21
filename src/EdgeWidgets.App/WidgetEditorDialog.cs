@@ -21,6 +21,13 @@ internal sealed class WidgetEditorDialog : Form
     private readonly Label _opacityValue = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly NumericUpDown _corners = new() { Minimum = 0, Maximum = 64, Width = 80 };
     private readonly CheckBox _enabled = new() { Text = "Show this widget", AutoSize = true };
+    private readonly NumericUpDown _refresh = new() { Minimum = 0, Maximum = 1440, Width = 80 };
+    private readonly TextBox _css = new()
+    {
+        Dock = DockStyle.Fill, Multiline = true, Height = 72, ScrollBars = ScrollBars.Vertical,
+        Font = new Font("Consolas", 9f), AcceptsReturn = true,
+        PlaceholderText = "optional, e.g.  header { display: none !important; }",
+    };
 
     private sealed record MonitorItem(MonitorSnapshot Snapshot, int Index)
     {
@@ -99,14 +106,19 @@ internal sealed class WidgetEditorDialog : Form
         _opacity.ValueChanged += (_, _) => _opacityValue.Text = $"{_opacity.Value}%";
         Row("Opacity", opacityRow);
         Row("Corner radius", _corners);
+        var refreshRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
+        refreshRow.Controls.Add(_refresh);
+        refreshRow.Controls.Add(new Label { Text = "minutes (0 = never)", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
+        Row("Refresh every", refreshRow);
+        Row("Custom CSS", _css);
         Row("", _enabled);
 
         var hint = new Label
         {
             AutoSize = true, MaximumSize = new Size(480, 0), ForeColor = SystemColors.GrayText,
-            Text = "Zoom is remembered by Edge per website, so it also changes normal tabs of that site in the same " +
-                   "profile. Use a separate Edge profile for widgets if you don't want that. Position and size are set " +
-                   "in Edit layout mode.",
+            Text = "Auto refresh and custom CSS need the EdgeWidgets companion extension (tray > Edge extension). " +
+                   "With it, zoom applies to this widget only. Without it, Edge remembers zoom per website, so it also " +
+                   "changes normal tabs of that site. Position and size are set in Edit layout mode.",
         };
         grid.Controls.Add(hint);
         grid.SetColumnSpan(hint, 2);
@@ -130,6 +142,8 @@ internal sealed class WidgetEditorDialog : Form
         _opacityValue.Text = $"{_opacity.Value}%";
         _corners.Value = Math.Clamp(_def.CornerRadius, 0, 64);
         _enabled.Checked = _def.Enabled;
+        _refresh.Value = Math.Clamp(_def.RefreshMinutes, 0, 1440);
+        _css.Text = _def.Css.Replace("\r\n", "\n").Replace("\n", "\r\n");
 
         ok.Click += (_, _) =>
         {
@@ -149,6 +163,8 @@ internal sealed class WidgetEditorDialog : Form
             _def.Opacity = _opacity.Value / 100.0;
             _def.CornerRadius = (int)_corners.Value;
             _def.Enabled = _enabled.Checked;
+            _def.RefreshMinutes = (int)_refresh.Value;
+            _def.Css = _css.Text.Replace("\r\n", "\n").Trim();
         };
     }
 

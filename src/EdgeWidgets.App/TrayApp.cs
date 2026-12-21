@@ -20,6 +20,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly LogLevel? _cliLogLevel;
     private readonly string _logDir;
     private readonly WidgetSupervisor _supervisor;
+    private readonly CompanionBridge _bridge;
     private readonly NotifyIcon _tray;
     private readonly ContextMenuStrip _menu = new();
     private readonly System.Windows.Forms.Timer _tick;
@@ -57,6 +58,7 @@ internal sealed class TrayApp : ApplicationContext
         LogStartupHeader(configPath, launcher, monitors);
 
         _supervisor = new WidgetSupervisor(launcher, _store.Scope, (lvl, m) => _log.Write(lvl, m));
+        _bridge = new CompanionBridge(_store.Scope, _supervisor, () => Config, _log);
 
         _menu.Opening += (_, _) => BuildMenu();
         BuildMenu();
@@ -291,6 +293,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         Save(Config);
         _supervisor.Apply(Config);
+        _bridge.Rematch();
         _manager?.Fill();
     }
 
@@ -303,6 +306,7 @@ internal sealed class TrayApp : ApplicationContext
         ApplyHotkey();
         if (_overlays.Count > 0) SetEditMode(false);
         _supervisor.Apply(Config);
+        _bridge.Rematch();
         _manager?.Fill();
     }
 
@@ -359,6 +363,10 @@ internal sealed class TrayApp : ApplicationContext
             var host = _supervisor.Get(id);
             if (host is null) { _pendingZoom.Remove(id); continue; }
             if (host.State != WidgetState.Running || host.RunningFor < TimeSpan.FromSeconds(3)) continue;
+            if (_bridge.IsLinked(id)) { _bridge.Rematch(); _pendingZoom.Remove(id); continue; }
+            // With the extension running, wait for it to report the new tab rather than using the
+            // keyboard, which would also change the zoom of normal tabs of that site.
+            if (_bridge.IsConnected && host.RunningFor < TimeSpan.FromSeconds(20)) continue;
             host.ApplyZoom();
             _pendingZoom.Remove(id);
         }
@@ -375,7 +383,7 @@ internal sealed class TrayApp : ApplicationContext
         Commit();
         if (Math.Abs(before.Zoom - dlg.Result.Zoom) > 0.001 || before.NeedsRelaunch(dlg.Result))
         {
-            if (!(_supervisor.Get(id)?.ApplyZoom() ?? false)) _pendingZoom.Add(id);
+            _pendingZoom.Add(id); // applied through the extension if linked, else by keyboard
         }
     }
 
@@ -394,7 +402,12 @@ internal sealed class TrayApp : ApplicationContext
         Commit();
     }
 
-    public void RefreshWidget(string id) => _supervisor.Get(id)?.Refresh();
+    public void RefreshWidget(string id)
+    {
+        if (!_bridge.TryReload(id)) _supervisor.Get(id)?.Refresh();
+    }
+
+    public void ShowExtensionSetup() => ExtensionSetupDialog.ShowFor(_bridge);
 
     public void SetAutostart(bool enabled)
     {
@@ -511,6 +524,8 @@ internal sealed class TrayApp : ApplicationContext
         string peekText = ActiveHotkeyText is { } hkText ? $"Show widgets on top\t{hkText}" : "Show widgets on top";
         _menu.Items.Add(peekText, null, (_, _) => _supervisor.Peek());
         _menu.Items.Add("Settings...", null, (_, _) => ShowManager());
+        string ext = _bridge.IsConnected ? $"Edge extension: connected ({_bridge.LinkedCount} linked)" : "Set up Edge extension...";
+        _menu.Items.Add(ext, null, (_, _) => ShowExtensionSetup());
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => SetAutostart(!Autostart.IsEnabled))
             { Checked = Autostart.IsEnabled });
         _menu.Items.Add(new ToolStripSeparator());
@@ -579,6 +594,7 @@ internal sealed class TrayApp : ApplicationContext
             _shellWindow.Dispose();
             _tick.Dispose();
             _updateTimer?.Dispose();
+            _bridge.Dispose();
             _clipTick.Dispose();
             _reloadDebounce.Dispose();
             _displayDebounce.Dispose();

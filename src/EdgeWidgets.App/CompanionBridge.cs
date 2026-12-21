@@ -1,0 +1,132 @@
+using EdgeWidgets.Core.Bridge;
+using EdgeWidgets.Core.Config;
+using EdgeWidgets.Core.Diagnostics;
+using EdgeWidgets.Core.Widgets;
+using static EdgeWidgets.Core.Native.NativeMethods;
+
+namespace EdgeWidgets.App;
+
+/// <summary>
+/// The manager's side of the companion extension. Matches the tabs the extension reports to
+/// running widgets (by window title), then applies each widget's zoom and CSS to its tab only,
+/// and reloads tabs on request or on the widget's refresh interval, all without focusing them.
+/// </summary>
+internal sealed class CompanionBridge : IDisposable
+{
+    private readonly BridgeServer _server;
+    private readonly WidgetSupervisor _supervisor;
+    private readonly Func<EdgeWidgetsConfig> _config;
+    private readonly FileLog _log;
+    private readonly System.Windows.Forms.Timer _refreshTimer;
+    private readonly Dictionary<string, (BridgeConnection Conn, int TabId)> _map = new();
+    private readonly Dictionary<string, DateTime> _lastRefresh = new();
+
+    public CompanionBridge(string scope, WidgetSupervisor supervisor, Func<EdgeWidgetsConfig> config, FileLog log)
+    {
+        _supervisor = supervisor;
+        _config = config;
+        _log = log;
+        _server = new BridgeServer(scope) { Log = m => _log.Info(m) };
+        _server.MessageReceived += OnMessage;
+        _server.Disconnected += _ => Rematch();
+        _server.Start();
+
+        try
+        {
+            if (BridgeRegistration.Register(Application.ExecutablePath))
+                _log.Info($"registered native messaging host for the companion extension ({Application.ExecutablePath})");
+        }
+        catch (Exception ex) { _log.Warn("could not register the native messaging host: " + ex.Message); }
+
+        _refreshTimer = new System.Windows.Forms.Timer { Interval = 30_000 };
+        _refreshTimer.Tick += (_, _) =>
+        {
+            try { RefreshDue(); }
+            catch (Exception ex) { _log.Error("auto refresh error", ex); }
+        };
+        _refreshTimer.Start();
+    }
+
+    /// <summary>True if at least one Edge profile has the extension running.</summary>
+    public bool IsConnected => _server.Connections.Count > 0;
+
+    public bool IsLinked(string widgetId) => _map.ContainsKey(widgetId);
+
+    public int LinkedCount => _map.Count;
+
+    private void OnMessage(BridgeConnection conn, BridgeMessage msg)
+    {
+        if (msg.Type == "tabs" && msg.Tabs is not null)
+        {
+            conn.Tabs = msg.Tabs;
+            Rematch();
+        }
+        else if (msg.Type == "done" && msg.Ok == false)
+        {
+            _log.Warn($"companion extension: {msg.Error}");
+        }
+    }
+
+    /// <summary>Re-pairs widgets with tabs and (re)applies zoom and CSS. Cheap; the extension skips no-ops.</summary>
+    public void Rematch()
+    {
+        var running = _config().Widgets
+            .Select(w => _supervisor.Get(w.Id))
+            .Where(h => h is { State: WidgetState.Running } && IsWindow(h.Hwnd))
+            .Select(h => (h!.Definition.Id, TitleOf(h.Hwnd)))
+            .ToList();
+
+        var before = _map.Keys.ToHashSet();
+        _map.Clear();
+        foreach (var conn in _server.Connections)
+        {
+            var unmatched = running.Where(r => !_map.ContainsKey(r.Item1));
+            foreach (var (id, tab) in BridgeMatcher.Match(unmatched, conn.Tabs))
+                _map[id] = (conn, tab.TabId);
+        }
+
+        foreach (var id in _map.Keys.Except(before)) _log.Info($"[{id}] linked to its Edge tab through the companion extension");
+        ApplyAll();
+    }
+
+    private void ApplyAll()
+    {
+        foreach (var (id, link) in _map)
+        {
+            var def = _supervisor.Get(id)?.Definition;
+            if (def is null) continue;
+            link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.Css));
+        }
+    }
+
+    /// <summary>Reloads the widget's tab in the background. False if it isn't linked.</summary>
+    public bool TryReload(string widgetId)
+    {
+        if (!_map.TryGetValue(widgetId, out var link)) return false;
+        if (!link.Conn.Send(BridgeMessage.Reload(link.TabId))) return false;
+        _lastRefresh[widgetId] = DateTime.UtcNow;
+        _log.Info($"[{widgetId}] refreshed in the background");
+        return true;
+    }
+
+    private void RefreshDue()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var w in _config().Widgets)
+        {
+            if (w.RefreshMinutes <= 0 || !w.Enabled || !_map.ContainsKey(w.Id)) continue;
+            if (!_lastRefresh.TryGetValue(w.Id, out var last))
+            {
+                _lastRefresh[w.Id] = now; // start counting from when it was linked
+                continue;
+            }
+            if (now - last >= TimeSpan.FromMinutes(w.RefreshMinutes)) TryReload(w.Id);
+        }
+    }
+
+    public void Dispose()
+    {
+        _refreshTimer.Dispose();
+        _server.Dispose();
+    }
+}
