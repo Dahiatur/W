@@ -126,12 +126,40 @@ internal sealed class TrayApp : ApplicationContext
         }, null);
         SystemEvents.DisplaySettingsChanged += _onDisplayChanged;
         _shellWindow = new ShellMessageWindow(_store.Scope, OnExplorerRestarted, () => Quit(closeWidgetsOverride: true));
+        _shellWindow.HotkeyPressed = () =>
+        {
+            try { _supervisor.Peek(); }
+            catch (Exception ex) { _log.Error("Peek error", ex); }
+        };
+        ApplyHotkey();
         _supervisor.Tick();
 
         if (showManager || Config.Widgets.Count == 0) ShowManager();
     }
 
     private void Log(string m) => _log.Info(m);
+
+    private string? _registeredHotkey;
+
+    /// <summary>Registers the peek shortcut from the config (again only if it changed).</summary>
+    private void ApplyHotkey()
+    {
+        string wanted = Config.PeekHotkey ?? "";
+        if (wanted == _registeredHotkey) return;
+        _registeredHotkey = wanted;
+        if (!Hotkey.TryParse(wanted, out var hk, out string? error))
+        {
+            _shellWindow.SetHotkey(null);
+            if (error is not null) _log.Warn($"peekHotkey: {error}; no shortcut registered");
+            else _log.Info("peek shortcut is off");
+            return;
+        }
+        if (_shellWindow.SetHotkey(hk)) _log.Info($"peek shortcut: {hk}");
+        else _log.Warn($"peek shortcut {hk} is already used by another app; set another one in peekHotkey");
+    }
+
+    /// <summary>The peek shortcut as text for the menu, or null if none is active.</summary>
+    private string? ActiveHotkeyText => _shellWindow?.ActiveHotkey?.ToString();
 
     private void ApplyConfiguredLogLevel(EdgeWidgetsConfig cfg)
     {
@@ -208,6 +236,7 @@ internal sealed class TrayApp : ApplicationContext
         if (LoadConfig(createIfEmpty: false) is not { } cfg) return;
         Config = cfg;
         ApplyConfiguredLogLevel(Config);
+        ApplyHotkey();
         if (_overlays.Count > 0) SetEditMode(false);
         _supervisor.Apply(Config);
         _manager?.Fill();
@@ -412,6 +441,8 @@ internal sealed class TrayApp : ApplicationContext
         _menu.Items.Add("Add widget...", null, (_, _) => AddWidget(null));
         _menu.Items.Add(new ToolStripMenuItem(InEditMode ? "Finish editing layout" : "Edit layout (move and resize)",
             null, (_, _) => SetEditMode(!InEditMode)));
+        string peekText = ActiveHotkeyText is { } hkText ? $"Show widgets on top\t{hkText}" : "Show widgets on top";
+        _menu.Items.Add(peekText, null, (_, _) => _supervisor.Peek());
         _menu.Items.Add("Settings...", null, (_, _) => ShowManager());
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => SetAutostart(!Autostart.IsEnabled))
             { Checked = Autostart.IsEnabled });
@@ -501,6 +532,21 @@ internal sealed class TrayApp : ApplicationContext
         private readonly uint _shutdownClose;
         private readonly Action _onExplorerRestarted;
         private readonly Action _onShutdownClose;
+        private const int HotkeyId = 1;
+
+        public Action? HotkeyPressed { get; set; }
+        public Hotkey? ActiveHotkey { get; private set; }
+
+        /// <summary>Replaces the registered shortcut; null removes it. False if Windows refused it.</summary>
+        public bool SetHotkey(Hotkey? hotkey)
+        {
+            if (ActiveHotkey is not null) UnregisterHotKey(Handle, HotkeyId);
+            ActiveHotkey = null;
+            if (hotkey is not { } hk) return true;
+            if (!RegisterHotKey(Handle, HotkeyId, hk.Modifiers | Hotkey.MOD_NOREPEAT, hk.Key)) return false;
+            ActiveHotkey = hk;
+            return true;
+        }
 
         public ShellMessageWindow(string scope, Action onExplorerRestarted, Action onShutdownClose)
         {
@@ -523,6 +569,11 @@ internal sealed class TrayApp : ApplicationContext
                 _onExplorerRestarted();
                 return;
             }
+            if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == HotkeyId)
+            {
+                HotkeyPressed?.Invoke();
+                return;
+            }
             if (_shutdownClose != 0 && (uint)m.Msg == _shutdownClose)
             {
                 _onShutdownClose();
@@ -533,7 +584,9 @@ internal sealed class TrayApp : ApplicationContext
 
         public void Dispose()
         {
-            if (Handle != IntPtr.Zero) DestroyHandle();
+            if (Handle == IntPtr.Zero) return;
+            if (ActiveHotkey is not null) UnregisterHotKey(Handle, HotkeyId);
+            DestroyHandle();
         }
     }
 }

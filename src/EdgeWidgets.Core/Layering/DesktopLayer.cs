@@ -17,6 +17,7 @@ public sealed class DesktopLayer : IDisposable
     private readonly WinEventDelegate _callback;
     private IntPtr _hook;
     private bool _raised;
+    private IntPtr _beforePeek;
 
     public Action<string>? Log { get; set; }
     public Action<LogLevel, string>? LogEx { get; set; }
@@ -81,6 +82,40 @@ public sealed class DesktopLayer : IDisposable
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             if (_raised) Raise(hwnd); else ToBottom(hwnd);
         }
+    }
+
+    /// <summary>True while widgets are shown above other windows by <see cref="Peek"/> (or Win+D).</summary>
+    public bool IsRaised => _raised;
+
+    /// <summary>
+    /// Toggles "peek": brings every widget above all windows and focuses the first one, so that
+    /// clicking any other window (a foreground change) sends them back down, as does calling
+    /// this again. Must be called from a hotkey or a click, which lets us take the foreground.
+    /// </summary>
+    public void Peek()
+    {
+        if (_editMode) return;
+        var live = _widgets.Where(IsWindow).ToArray();
+        if (live.Length == 0) return;
+        if (_raised && !DesktopIsForeground())
+        {
+            _raised = false;
+            foreach (var w in live) ToBottom(w);
+            // Give focus back to the window that had it before the peek.
+            if (_beforePeek != IntPtr.Zero && IsWindow(_beforePeek) && !_widgets.Contains(_beforePeek))
+                SetForegroundWindow(_beforePeek);
+            _beforePeek = IntPtr.Zero;
+            return;
+        }
+        IntPtr fg = GetForegroundWindow();
+        _beforePeek = _widgets.Contains(fg) || IsDesktop(fg) ? IntPtr.Zero : fg;
+        _raised = true;
+        foreach (var w in live)
+        {
+            if (IsIconic(w)) ShowWindow(w, SW_SHOWNOACTIVATE);
+            Raise(w);
+        }
+        SetForegroundWindow(live[0]);
     }
 
     /// <summary>Re-enforces the desktop layer on all managed widgets (e.g. after Explorer restarts).</summary>

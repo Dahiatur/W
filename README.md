@@ -48,6 +48,7 @@ pixels = 125 physical).
 {
   "closeWidgetsOnExit": true,      // Quit closes the widget windows
   "logLevel": "info",              // debug, info, warn, error
+  "peekHotkey": "Win+Ctrl+W",     // shows widgets on top; "none" turns it off
   "widgets": [
     {
       "id": "cal",                 // any unique text
@@ -81,6 +82,7 @@ also applies to normal tabs of that site in the same profile.
 ## How it behaves
 
 - **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.
+- **Peek shortcut.** Press **Win+Ctrl+W** (or tray > Show widgets on top) to bring every widget above your open windows and focus the first one. Press it again, or click any other window, to send them back; focus returns to the window you were using. Change it with `peekHotkey` in the config (for example `"Ctrl+Alt+F9"`, or `"none"` to turn it off). If another app already owns the shortcut, the log says so.
 - **Edit layout snapping & nudging.** Dragging or resizing in Edit layout snaps to monitor working-area edges, a 24 logical-px screen margin, and other widgets (aligned edges and a 12 logical-px gap); hold `Alt` to move freely. Arrow keys nudge by 1 px (`Shift+Arrow` by 10 px, `Ctrl+Arrow` to resize), and small intentional edge overhangs (up to 32 logical px) are preserved across restarts.
 - **Multi-monitor and mixed DPI.** Widgets can be placed on any monitor and dragged between monitors in Edit layout. If a widget's monitor is unplugged, it is temporarily moved onto the primary screen without overwriting its saved placement, so plugging the monitor back in restores it. If a monitor's DPI changes, the widget scales its size while keeping its top-left corner in place (clamped only if needed to stay on screen) and re-measures Edge's title-bar insets.
 - **Desktop layer & Explorer recovery.** Widgets sit under all normal windows, show over the desktop on Win+D or when

@@ -453,3 +453,41 @@ public sealed class FileLogTests : IDisposable
         _ = launcher.Version;
     }
 }
+
+public sealed class HotkeyTests
+{
+    [Theory]
+    [InlineData("Win+Shift+W", 0x8 | 0x4, 'W', "Shift+Win+W")]
+    [InlineData("ctrl + alt + f9", 0x2 | 0x1, 0x78, "Ctrl+Alt+F9")]
+    [InlineData("Alt+Space", 0x1, 0x20, "Alt+Space")]
+    [InlineData("Ctrl+1", 0x2, '1', "Ctrl+1")]
+    public void Parses_shortcuts(string text, int mods, int key, string shown)
+    {
+        Assert.True(EdgeWidgets.Core.Config.Hotkey.TryParse(text, out var hk, out var err));
+        Assert.Null(err);
+        Assert.Equal(((uint)mods, (uint)key), (hk.Modifiers, hk.Key));
+        Assert.Equal(shown, hk.ToString());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("none")]
+    [InlineData(null)]
+    public void Empty_means_off(string? text)
+    {
+        Assert.False(EdgeWidgets.Core.Config.Hotkey.TryParse(text, out _, out var err));
+        Assert.Null(err);
+    }
+
+    [Theory]
+    [InlineData("W")]          // no modifier
+    [InlineData("Ctrl+Alt")]   // no key
+    [InlineData("Ctrl+W+Q")]   // two keys
+    [InlineData("Ctrl+Hyper")] // unknown
+    [InlineData("Ctrl+F25")]
+    public void Rejects_bad_shortcuts(string text)
+    {
+        Assert.False(EdgeWidgets.Core.Config.Hotkey.TryParse(text, out _, out var err));
+        Assert.NotNull(err);
+    }
+}

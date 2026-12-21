@@ -23,7 +23,8 @@ Out of scope for now: cross-platform, cloud sync, marketplace, other browsers (t
 | M2 | Config model and persistence, multiple widgets, launch on start, supervisor/re-style, save and restore layout | Done |
 | M3 | Tray menu, settings window, edit/lock overlay, add-widget dialog with profile picker, autostart, zoom, opacity | Done |
 | M4 | Polish: per-monitor DPI and multi-monitor layouts, presets, logging/crash handlers, Inno Setup installer, DWM backdrop fix | Done and pushed |
-| M5 | Edit layout snapping/nudging/overhang, manual "Refresh now", clean uninstall (`--close-widgets`), Explorer restart recovery | Done (pending owner review) |
+| M5 | Edit layout snapping/nudging/overhang, manual "Refresh now", clean uninstall (`--close-widgets`), Explorer restart recovery | Done |
+| M6 | Peek shortcut (`peekHotkey`, default Win+Ctrl+W): widgets on top until another window is clicked or the shortcut is pressed again | Done (pending owner review) |
 
 ### M5 status & future ideas
 
@@ -45,6 +46,12 @@ Needs a real second monitor (ideally at a different DPI than 125%) to verify liv
 - **Optional (deferred):** `refreshMinutes`, compact CSS or mobile layouts, shadow.
 
 ## Key findings (read before changing window code)
+
+- **Peek (M6).** `DesktopLayer.Peek()` raises all widgets to topmost and focuses the first one, so
+  the existing foreground hook ends the peek as soon as another window is activated. Focusing an
+  Edge window clears its topmost flag, which is fine because it is then the active window.
+  Win+Shift+W is already taken on the dev machine; Win+Ctrl+W was free. A global hotkey steals
+  the combination from every app, so keep the default on a Win combination.
 
 1. **Layering: use the bottom-of-z-order strategy** (`DesktopLayer`). Top-level window at
    `HWND_BOTTOM`, pushed back down on every foreground change (one `SetWinEventHook`), made topmost

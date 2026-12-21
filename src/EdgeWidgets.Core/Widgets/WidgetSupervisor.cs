@@ -48,6 +48,9 @@ public sealed class WidgetSupervisor : IDisposable
     /// <summary>Re-applies desktop z-order layering after Windows Explorer restarts.</summary>
     public void OnExplorerRestarted() => _layer.ReapplyAll();
 
+    /// <summary>See <see cref="DesktopLayer.Peek"/>.</summary>
+    public void Peek() => _layer.Peek();
+
     public WidgetHost? Get(string id) => _hosts.TryGetValue(id, out var h) ? h : null;
 
     /// <summary>See <see cref="DesktopLayer.EditMode"/>.</summary>

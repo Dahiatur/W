@@ -75,5 +75,11 @@ public sealed class EdgeWidgetsConfig
     /// <summary>Minimum log level: debug, info, warn, or error.</summary>
     public string LogLevel { get; set; } = "info";
 
+    /// <summary>
+    /// Shortcut that brings all widgets above other windows until you click elsewhere or press
+    /// it again, such as "Win+Ctrl+W". Empty or "none" turns it off.
+    /// </summary>
+    public string PeekHotkey { get; set; } = "Win+Ctrl+W";
+
     public List<WidgetDefinition> Widgets { get; set; } = new();
 }
