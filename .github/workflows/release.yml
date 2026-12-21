@@ -1,0 +1,55 @@
+# Builds both installers and publishes a GitHub release when a version tag is pushed:
+#   git tag v0.7.0
+#   git push origin v0.7.0
+# The app's update check reads the latest release, so publishing one is what offers it to users.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test
+        run: dotnet test EdgeWidgets.slnx -c Release
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Build installers
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          ./installer/build-installer.ps1 -Version $version
+          ./installer/build-installer.ps1 -Version $version -SelfContained
+          Get-ChildItem dist
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart("v")
+          $notes = @"
+          **EdgeWidgets-Setup-$version.exe** is the small installer and needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64).
+          **EdgeWidgets-Setup-$version-self-contained.exe** works on any 64-bit Windows 10/11 PC with nothing else installed.
+
+          Installing over an older version keeps your widgets and settings.
+          "@
+          gh release create $tag (Get-ChildItem dist\*.exe).FullName --title "EdgeWidgets $version" --notes $notes --generate-notes

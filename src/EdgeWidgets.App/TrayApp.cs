@@ -132,6 +132,8 @@ internal sealed class TrayApp : ApplicationContext
             catch (Exception ex) { _log.Error("Peek error", ex); }
         };
         ApplyHotkey();
+        StartUpdateChecks();
+        _tray.BalloonTipClicked += (_, _) => OfferUpdate();
         _supervisor.Tick();
 
         if (showManager || Config.Widgets.Count == 0) ShowManager();
@@ -140,6 +142,68 @@ internal sealed class TrayApp : ApplicationContext
     private void Log(string m) => _log.Info(m);
 
     private string? _registeredHotkey;
+
+    // ---------- update check ----------
+
+    private static readonly Version CurrentVersion =
+        typeof(TrayApp).Assembly.GetName().Version ?? new Version(0, 0, 0);
+    private readonly EdgeWidgets.Core.Updates.UpdateChecker _updates = new();
+    private System.Windows.Forms.Timer? _updateTimer;
+    private EdgeWidgets.Core.Updates.AvailableUpdate? _available;
+    private string? _notifiedTag;
+
+    /// <summary>First check a minute after start, then once a day.</summary>
+    private void StartUpdateChecks()
+    {
+        _updateTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer.Interval = 24 * 60 * 60 * 1000;
+            if (Config.CheckForUpdates) await CheckForUpdatesAsync(userAsked: false);
+        };
+        _updateTimer.Start();
+    }
+
+    private async Task CheckForUpdatesAsync(bool userAsked)
+    {
+        try
+        {
+            _available = await _updates.CheckAsync(CurrentVersion);
+            if (_available is null)
+            {
+                _log.Info($"update check: {EdgeWidgets.Core.Updates.UpdateChecker.Normalize(CurrentVersion)} is the latest");
+                if (userAsked)
+                    MessageBox.Show($"You have the latest version ({EdgeWidgets.Core.Updates.UpdateChecker.Normalize(CurrentVersion)}).",
+                        "EdgeWidgets", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            _log.Info($"update check: {_available.Tag} is available");
+            if (userAsked) OfferUpdate();
+            else if (_notifiedTag != _available.Tag)
+            {
+                _notifiedTag = _available.Tag;
+                _tray.ShowBalloonTip(8000, "EdgeWidgets update",
+                    $"Version {_available.Version} is available. Open the tray menu to download it.", ToolTipIcon.Info);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"update check failed: {ex.Message}");
+            if (userAsked)
+                MessageBox.Show("Couldn't check for updates: " + ex.Message, "EdgeWidgets",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void OfferUpdate()
+    {
+        if (_available is not { } u) return;
+        var answer = MessageBox.Show(
+            $"EdgeWidgets {u.Version} is available (you have {EdgeWidgets.Core.Updates.UpdateChecker.Normalize(CurrentVersion)}).\n\n" +
+            "Open the release page to download the installer? Your widgets and settings are kept when you install it.",
+            "EdgeWidgets update", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (answer == DialogResult.Yes) Open(u.PageUrl);
+    }
 
     /// <summary>Registers the peek shortcut from the config (again only if it changed).</summary>
     private void ApplyHotkey()
@@ -421,6 +485,9 @@ internal sealed class TrayApp : ApplicationContext
 
         _menu.Items.Clear();
         _menu.Items.Add(new ToolStripMenuItem("EdgeWidgets") { Enabled = false, Font = new Font(_menu.Font, FontStyle.Bold) });
+        if (_available is { } update)
+            _menu.Items.Add(new ToolStripMenuItem($"Update available: {update.Version}...", null, (_, _) => OfferUpdate())
+                { Font = new Font(_menu.Font, FontStyle.Bold) });
         foreach (var w in Config.Widgets)
         {
             string id = w.Id;
@@ -451,6 +518,7 @@ internal sealed class TrayApp : ApplicationContext
         advanced.DropDownItems.Add("Open config file", null, (_, _) => Open(_store.Path));
         advanced.DropDownItems.Add("Open log folder", null, (_, _) => Open(_logDir));
         advanced.DropDownItems.Add("Reload config", null, (_, _) => Reload());
+        advanced.DropDownItems.Add("Check for updates now", null, async (_, _) => await CheckForUpdatesAsync(userAsked: true));
         _menu.Items.Add(advanced);
         _menu.Items.Add("Quit", null, (_, _) => Quit());
     }
@@ -510,6 +578,7 @@ internal sealed class TrayApp : ApplicationContext
             SystemEvents.DisplaySettingsChanged -= _onDisplayChanged;
             _shellWindow.Dispose();
             _tick.Dispose();
+            _updateTimer?.Dispose();
             _clipTick.Dispose();
             _reloadDebounce.Dispose();
             _displayDebounce.Dispose();

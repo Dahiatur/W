@@ -491,3 +491,47 @@ public sealed class HotkeyTests
         Assert.NotNull(err);
     }
 }
+
+public sealed class UpdateCheckerTests
+{
+    private static EdgeWidgets.Core.Updates.AvailableUpdate? Run(string json, string current) =>
+        EdgeWidgets.Core.Updates.UpdateChecker.Parse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), Version.Parse(current));
+
+    private const string Release = """
+        {"tag_name":"v0.7.0","draft":false,"prerelease":false,"html_url":"https://github.com/Dahiatur/W/releases/tag/v0.7.0",
+         "assets":[{"name":"EdgeWidgets-Setup-0.7.0-self-contained.exe","browser_download_url":"https://x/sc.exe"},
+                   {"name":"EdgeWidgets-Setup-0.7.0.exe","browser_download_url":"https://x/fd.exe"}]}
+        """;
+
+    [Fact]
+    public void Newer_release_is_offered_with_the_small_installer()
+    {
+        var u = Run(Release, "0.6.0.0");
+        Assert.NotNull(u);
+        Assert.Equal(new Version(0, 7, 0), u!.Version);
+        Assert.Equal("https://x/fd.exe", u.InstallerUrl);
+        Assert.EndsWith("/v0.7.0", u.PageUrl);
+    }
+
+    [Theory]
+    [InlineData("0.7.0.0")]
+    [InlineData("0.8.0")]
+    public void Same_or_older_release_is_ignored(string current) => Assert.Null(Run(Release, current));
+
+    [Fact]
+    public void Prereleases_and_bad_tags_are_ignored()
+    {
+        Assert.Null(Run(Release.Replace("\"prerelease\":false", "\"prerelease\":true"), "0.1.0"));
+        Assert.Null(Run(Release.Replace("v0.7.0\",\"draft", "nightly\",\"draft"), "0.1.0"));
+    }
+
+    [Theory]
+    [InlineData("v1.2.3", 1, 2, 3)]
+    [InlineData("1.2", 1, 2, 0)]
+    [InlineData(" V0.10.1 ", 0, 10, 1)]
+    public void Tags_parse(string tag, int a, int b, int c)
+    {
+        Assert.True(EdgeWidgets.Core.Updates.UpdateChecker.TryParseTag(tag, out var v));
+        Assert.Equal(new Version(a, b, c), v);
+    }
+}

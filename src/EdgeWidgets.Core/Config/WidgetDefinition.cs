@@ -81,5 +81,8 @@ public sealed class EdgeWidgetsConfig
     /// </summary>
     public string PeekHotkey { get; set; } = "Win+Ctrl+W";
 
+    /// <summary>Look for a newer EdgeWidgets release on GitHub once a day.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+
     public List<WidgetDefinition> Widgets { get; set; } = new();
 }

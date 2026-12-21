@@ -38,6 +38,17 @@ Build a per-user Inno Setup installer (installs to `%LOCALAPPDATA%\Programs\Edge
 .\installer\build-installer.ps1 -SelfContained # self-contained (~50 MB, no prerequisites)
 ```
 
+### Publishing a release
+
+Push a version tag and GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)) runs the tests, builds both installers and publishes a release with them:
+
+```powershell
+git tag v0.7.0
+git push origin v0.7.0
+```
+
+Bump `<Version>` in `EdgeWidgets.App.csproj` to match before tagging, so local builds report the same version.
+
 ## Config
 
 `%APPDATA%\EdgeWidgets\config.json`. Edits are applied as soon as you save the file. Comments and
@@ -49,6 +60,7 @@ pixels = 125 physical).
   "closeWidgetsOnExit": true,      // Quit closes the widget windows
   "logLevel": "info",              // debug, info, warn, error
   "peekHotkey": "Win+Ctrl+W",     // shows widgets on top; "none" turns it off
+  "checkForUpdates": true,         // look for a newer release on GitHub once a day
   "widgets": [
     {
       "id": "cal",                 // any unique text
@@ -82,6 +94,7 @@ also applies to normal tabs of that site in the same profile.
 ## How it behaves
 
 - **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.
+- **Updates.** Once a day (first check a minute after start) EdgeWidgets asks GitHub for the latest release. If it's newer, a notification appears and the tray menu shows **Update available**, which opens the release page; nothing is downloaded or installed automatically. **Advanced > Check for updates now** checks on demand. Set `checkForUpdates` to false to turn it off. The request carries no personal data.
 - **Peek shortcut.** Press **Win+Ctrl+W** (or tray > Show widgets on top) to bring every widget above your open windows and focus the first one. Press it again, or click any other window, to send them back; focus returns to the window you were using. Change it with `peekHotkey` in the config (for example `"Ctrl+Alt+F9"`, or `"none"` to turn it off). If another app already owns the shortcut, the log says so.
 - **Edit layout snapping & nudging.** Dragging or resizing in Edit layout snaps to monitor working-area edges, a 24 logical-px screen margin, and other widgets (aligned edges and a 12 logical-px gap); hold `Alt` to move freely. Arrow keys nudge by 1 px (`Shift+Arrow` by 10 px, `Ctrl+Arrow` to resize), and small intentional edge overhangs (up to 32 logical px) are preserved across restarts.
 - **Multi-monitor and mixed DPI.** Widgets can be placed on any monitor and dragged between monitors in Edit layout. If a widget's monitor is unplugged, it is temporarily moved onto the primary screen without overwriting its saved placement, so plugging the monitor back in restores it. If a monitor's DPI changes, the widget scales its size while keeping its top-left corner in place (clamped only if needed to stay on screen) and re-measures Edge's title-bar insets.

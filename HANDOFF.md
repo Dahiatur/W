@@ -24,7 +24,9 @@ Out of scope for now: cross-platform, cloud sync, marketplace, other browsers (t
 | M3 | Tray menu, settings window, edit/lock overlay, add-widget dialog with profile picker, autostart, zoom, opacity | Done |
 | M4 | Polish: per-monitor DPI and multi-monitor layouts, presets, logging/crash handlers, Inno Setup installer, DWM backdrop fix | Done and pushed |
 | M5 | Edit layout snapping/nudging/overhang, manual "Refresh now", clean uninstall (`--close-widgets`), Explorer restart recovery | Done |
-| M6 | Peek shortcut (`peekHotkey`, default Win+Ctrl+W): widgets on top until another window is clicked or the shortcut is pressed again | Done (pending owner review) |
+| M6 | Peek shortcut (`peekHotkey`, default Win+Ctrl+W): widgets on top until another window is clicked or the shortcut is pressed again | Done |
+| M7 | Releases: tag `v*.*.*` triggers .github/workflows/release.yml (tests, both installers, GitHub release). Daily update check (`checkForUpdates`) against the latest release; tray links to the release page, never auto-installs | Done (pending owner review) |
+| M8 | Companion Edge extension (compact CSS, per-widget zoom, background refresh) | Planned |
 
 ### M5 status & future ideas
 
