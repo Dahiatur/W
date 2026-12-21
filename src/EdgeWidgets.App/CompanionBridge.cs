@@ -53,6 +53,10 @@ internal sealed class CompanionBridge : IDisposable
 
     public bool IsLinked(string widgetId) => _map.ContainsKey(widgetId);
 
+    /// <summary>The extension's "Add as widget" button: url, page title, and the Edge profile
+    /// that sent it if known (learned from widgets already linked through the same connection).</summary>
+    public event Action<string, string, string?>? AddWidgetRequested;
+
     public int LinkedCount => _map.Count;
 
     /// <summary>True while the widget's page is on an error page (offline, DNS, ...).</summary>
@@ -82,6 +86,15 @@ internal sealed class CompanionBridge : IDisposable
             var id = _map.FirstOrDefault(kv => kv.Value.Conn == conn && kv.Value.TabId == tab).Key;
             if (id is not null && _failed.Add(id))
                 _log.Warn($"[{id}] page failed to load ({msg.Error}); the extension retries when the network is back");
+        }
+        else if (msg.Type == "addWidget" && !string.IsNullOrWhiteSpace(msg.Url))
+        {
+            string? profile = _map
+                .Where(kv => kv.Value.Conn == conn)
+                .Select(kv => _supervisor.Get(kv.Key)?.Definition.EdgeProfile)
+                .FirstOrDefault(p => !string.IsNullOrEmpty(p));
+            _log.Info($"extension asked to add {msg.Url} as a widget (profile {profile ?? "unknown"})");
+            AddWidgetRequested?.Invoke(msg.Url!, msg.Title ?? "", profile);
         }
         else if (msg.Type == "done" && msg.Ok == false)
         {

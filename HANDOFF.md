@@ -27,7 +27,11 @@ Out of scope for now: cross-platform, cloud sync, marketplace, other browsers (t
 | M6 | Peek shortcut (`peekHotkey`, default Win+Ctrl+W): widgets on top until another window is clicked or the shortcut is pressed again | Done |
 | M7 | Releases: tag `v*.*.*` triggers .github/workflows/release.yml (tests, both installers, GitHub release). Daily update check (`checkForUpdates`) against the latest release; tray links to the release page, never auto-installs | Done (v0.7.0 released) |
 | M8 | Companion Edge extension (`extension/`, MV3) + native messaging bridge: per-tab zoom, per-widget `css`, background reload, `refreshMinutes`; tray setup guide | Done (v0.8.0 released) |
-| M9 | Self-recovery: background reload of linked widgets 15 s after resume (`PowerModeChanged`); extension retries widget tabs that hit a load error when `online` fires or on the 1-minute alarm; status and extension row in the settings window | Done (pending owner review) |
+| M9 | Self-recovery: background reload of linked widgets 15 s after resume (`PowerModeChanged`); extension retries widget tabs that hit a load error when `online` fires or on the 1-minute alarm; status and extension row in the settings window | Done (v0.9.0 released) |
+| M10 | Compact styles: `WidgetPreset.Css` for Calendar/Keep/Gmail on landmark selectors; "Use the compact style" link in the widget dialog. Extension `outline` command lists a page's landmarks (no text) for writing styles | Done (pending owner review) |
+| M11 | Extension toolbar button / page menu "Add this page as an EdgeWidgets widget" -> `addWidget` message -> prefilled add dialog (profile learned from widgets linked on the same connection, preset by `WidgetPreset.ForUrl`) | Done (pending owner review) |
+| M12 | Layouts: `layouts`/`activeLayout` in config, `SavedLayout` capture/apply, tray Layouts menu | Done (pending owner review) |
+| M13 | Backup/restore to a JSON file (`ConfigBackup`), tray Advanced menu | Done (pending owner review) |
 
 ### M5 status & future ideas
 
@@ -50,6 +54,12 @@ Needs a real second monitor (ideally at a different DPI than 125%) to verify liv
 
 ## Key findings (read before changing window code)
 
+- **Testing the extension (M10).** Any process can create a `\\.\pipe\EdgeWidgets.Bridge.<anything>`
+  pipe and talk to the extension like a manager (the host relays to every such pipe), e.g. send
+  `{"type":"outline","tabId":N}` to read a page's landmarks or `apply` to try CSS on a non-widget app
+  window. A widget's own tab gets re-applied by the real manager on the next tab report. Edge loads the
+  unpacked extension from the *installed* folder, so copy changes there and click Reload. Processes
+  started from the Claude desktop app see a private copy of HKCU, so let the owner start the manager.
 - **Companion bridge (M8).** Edge starts `EdgeWidgets.exe chrome-extension://<id>/ --parent-window=0`
   (no custom args are possible), so `Program` detects the `chrome-extension://` argument and runs
   `NativeHostRelay`, which connects to every `\\.\pipe\EdgeWidgets.Bridge.<scope>` it finds and relays

@@ -111,6 +111,19 @@ internal sealed class WidgetEditorDialog : Form
         refreshRow.Controls.Add(new Label { Text = "minutes (0 = never)", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
         Row("Refresh every", refreshRow);
         Row("Custom CSS", _css);
+        var compact = new LinkLabel { Text = "Use the compact style for this site", AutoSize = true, Margin = new Padding(0, 2, 0, 4) };
+        compact.LinkClicked += (_, _) =>
+        {
+            var p = WidgetPreset.ForUrl(_url.Text.Trim());
+            if (p is null || p.Css.Length == 0)
+            {
+                MessageBox.Show(this, "There's no ready-made compact style for this site yet. You can write your own CSS above.",
+                    "Compact style", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            _css.Text = p.Css.Replace("\n", "\r\n");
+        };
+        Row("", compact);
         Row("", _enabled);
 
         var hint = new Label
@@ -205,6 +218,7 @@ internal sealed class WidgetEditorDialog : Form
         _url.Text = p.Url;
         _title.Text = p.TitleMatch;
         SelectZoom(p.Zoom);
+        _css.Text = p.Css.Replace("\n", "\r\n");
         _def.Width = (int)Math.Round(p.Width * scale);
         _def.Height = (int)Math.Round(p.Height * scale);
         _def.Monitor = _selectedMonitor.DeviceName;

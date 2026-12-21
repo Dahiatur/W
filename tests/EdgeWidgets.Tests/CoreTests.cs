@@ -608,7 +608,13 @@ public sealed class BridgeTests
         using var server = new EdgeWidgets.Core.Bridge.BridgeServer(scope);
         var received = new TaskCompletionSource<EdgeWidgets.Core.Bridge.BridgeMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var connected = new TaskCompletionSource<EdgeWidgets.Core.Bridge.BridgeConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.MessageReceived += (c, m) => { connected.TrySetResult(c); if (m.Type == "tabs") received.TrySetResult(m); };
+        // A real Edge with the extension may also connect to this test pipe; only our tab counts.
+        server.MessageReceived += (c, m) =>
+        {
+            if (m.Type != "tabs" || m.Tabs is not { Count: > 0 } || m.Tabs[0].TabId != 5) return;
+            connected.TrySetResult(c);
+            received.TrySetResult(m);
+        };
         server.Start();
 
         // Edge's side: we write to the relay's stdin and read its stdout.
@@ -643,4 +649,115 @@ public sealed class BridgeTests
         toRelay.Dispose(); // Edge closing stdin ends the relay
         await relayTask.WaitAsync(TimeSpan.FromSeconds(5));
     }
+}
+
+public sealed class LayoutAndBackupTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "ew-layout-" + Guid.NewGuid().ToString("N"));
+    public LayoutAndBackupTests() => Directory.CreateDirectory(_dir);
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private static EdgeWidgetsConfig Two() => new()
+    {
+        Widgets =
+        {
+            new WidgetDefinition { Id = "a", Name = "A", X = 10, Y = 10, Width = 300, Height = 300, Enabled = true },
+            new WidgetDefinition { Id = "b", Name = "B", X = 500, Y = 10, Width = 300, Height = 300, Enabled = true },
+        },
+    };
+
+    [Fact]
+    public void Switching_layouts_restores_visibility_and_positions()
+    {
+        var cfg = Two();
+        SavedLayout.SaveCurrent(cfg, "Both");
+        cfg.Widgets[1].Enabled = false;
+        cfg.Widgets[0].X = 900;
+        SavedLayout.SaveCurrent(cfg, "Work");
+        Assert.Equal("Work", cfg.ActiveLayout);
+
+        int changed = cfg.Layouts.Single(l => l.Name == "Both").ApplyTo(cfg);
+        Assert.Equal(2, changed);
+        Assert.True(cfg.Widgets.All(w => w.Enabled));
+        Assert.Equal(10, cfg.Widgets[0].X);
+        Assert.Equal("Both", cfg.ActiveLayout);
+
+        cfg.Layouts.Single(l => l.Name == "Work").ApplyTo(cfg);
+        Assert.False(cfg.Widgets[1].Enabled);
+        Assert.Equal(900, cfg.Widgets[0].X);
+    }
+
+    [Fact]
+    public void Saving_with_an_existing_name_replaces_it_and_new_widgets_are_hidden()
+    {
+        var cfg = Two();
+        SavedLayout.SaveCurrent(cfg, "Work");
+        SavedLayout.SaveCurrent(cfg, "work ");
+        Assert.Single(cfg.Layouts);
+
+        cfg.Widgets.Add(new WidgetDefinition { Id = "c", Name = "C", Enabled = true });
+        cfg.Layouts[0].ApplyTo(cfg);
+        Assert.False(cfg.Widgets[2].Enabled);
+    }
+
+    [Fact]
+    public void Backup_round_trips_and_rejects_other_json()
+    {
+        var cfg = Two();
+        SavedLayout.SaveCurrent(cfg, "Work");
+        string path = Path.Combine(_dir, "backup.json");
+        ConfigBackup.Write(cfg, path);
+
+        var back = ConfigBackup.Read(path, out var error);
+        Assert.Null(error);
+        Assert.NotNull(back);
+        Assert.Equal(2, back!.Widgets.Count);
+        Assert.Equal("Work", back.Layouts.Single().Name);
+
+        string other = Path.Combine(_dir, "other.json");
+        File.WriteAllText(other, "{ \"name\": \"something else\" }");
+        Assert.Null(ConfigBackup.Read(other, out error));
+        Assert.NotNull(error);
+    }
+
+    [Fact]
+    public void Old_configs_without_layouts_load()
+    {
+        string path = Path.Combine(_dir, "config.json");
+        File.WriteAllText(path, "{ \"widgets\": [ { \"id\": \"x\", \"url\": \"https://example.com\" } ] }");
+        Assert.True(ConfigStore.TryRead(path, out var cfg, out _));
+        Assert.Empty(cfg!.Layouts);
+        Assert.Equal("", cfg.ActiveLayout);
+    }
+}
+
+public sealed class PresetLookupTests
+{
+    [Theory]
+    [InlineData("https://calendar.google.com/calendar/u/0/r/week", "Google Calendar (week)")]
+    [InlineData("https://calendar.google.com/calendar/u/0/r", "Google Calendar (day)")]
+    [InlineData("https://mail.google.com/mail/u/0/#inbox", "Gmail")]
+    [InlineData("https://keep.google.com/u/0/", "Google Keep")]
+    public void Pages_find_their_preset(string url, string expected) =>
+        Assert.Equal(expected, WidgetPreset.ForUrl(url)?.Name);
+
+    [Fact]
+    public void Google_presets_carry_compact_styles_on_landmarks()
+    {
+        foreach (var url in new[] { "https://calendar.google.com/calendar/r/day", "https://keep.google.com/", "https://mail.google.com/mail/#inbox" })
+            Assert.Contains("header[role=\"banner\"]", WidgetPreset.ForUrl(url)!.Css);
+        Assert.Equal(WidgetPresets_Css("Gmail"), WidgetPreset.ForUrl("https://mail.google.com/")!.ToDefinition(0, 0, 1).Css);
+    }
+
+    private static string WidgetPresets_Css(string name) => WidgetPreset.All.Single(p => p.Name == name).Css;
+
+    [Fact]
+    public void Unknown_sites_have_no_preset() => Assert.Null(WidgetPreset.ForUrl("https://example.com/"));
+
+    [Theory]
+    [InlineData("Inbox (3) - someone@example.com - Gmail", "https://mail.google.com/", "Gmail")]
+    [InlineData("", "https://example.com/page", "example.com")]
+    [InlineData("Weather", "https://example.com/", "Weather")]
+    public void Names_come_from_the_last_part_of_the_title(string title, string url, string expected) =>
+        Assert.Equal(expected, WidgetPreset.NameFromTitle(title, url));
 }

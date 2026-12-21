@@ -106,6 +106,21 @@ also applies to normal tabs of that site in the same profile.
   before. If you zoomed a widget before installing it, press Ctrl+0 in a normal tab of that site once to
   reset Edge's remembered zoom there. After updating EdgeWidgets, click **Reload** on the extension in
   `edge://extensions` (or restart Edge) so Edge picks up the new extension files.
+- **Compact styles (needs the extension).** The Google Calendar, Keep and Gmail presets come with CSS
+  that hides Google's top bar (and, in Calendar, the Create button; in Gmail, the folder list) so the
+  widget shows only your events, notes or mail. For an existing widget, open **Edit...** and click
+  **Use the compact style for this site**. The styles target page landmarks rather than Google's
+  generated class names, so they survive most redesigns; if Google changes something, clear the
+  Custom CSS box to get the normal page back.
+- **Add any page as a widget (needs the extension).** Click the EdgeWidgets button in Edge's toolbar
+  (or right-click a page > **Add this page as an EdgeWidgets widget**). The add dialog opens filled in
+  with that page, its Edge profile and, for known sites, the matching preset's size, zoom and style.
+- **Layouts.** Tray > **Layouts** > **Save current layout as...** remembers which widgets are shown and
+  where, under a name such as "Work". Pick a saved layout to switch to it; widgets added after a
+  layout was saved stay hidden in it until you save it again.
+- **Backup.** Tray > **Advanced** > **Back up widgets to a file...** saves your widgets, layouts and
+  settings as one JSON file; **Restore from a backup...** loads one back (your current setup is kept
+  as `config.json.bak`).
 - **Recovery after sleep and network drops (needs the extension).** About 15 seconds after the PC wakes
   up, linked widgets reload in the background so they don't show stale data. A widget whose page fails
   to load (no internet, DNS error) is reloaded automatically once Windows reports the network is back,

@@ -61,6 +61,7 @@ internal sealed class TrayApp : ApplicationContext
 
         _supervisor = new WidgetSupervisor(launcher, _store.Scope, (lvl, m) => _log.Write(lvl, m));
         _bridge = new CompanionBridge(_store.Scope, _supervisor, () => Config, _log);
+        _bridge.AddWidgetRequested += AddFromExtension;
 
         _menu.Opening += (_, _) => BuildMenu();
         BuildMenu();
@@ -322,6 +323,111 @@ internal sealed class TrayApp : ApplicationContext
         _manager?.Fill();
     }
 
+    // ---------- layouts ----------
+
+    private ToolStripMenuItem BuildLayoutsMenu()
+    {
+        var menu = new ToolStripMenuItem(Config.ActiveLayout.Length > 0 ? $"Layout: {Config.ActiveLayout}" : "Layouts");
+        foreach (var l in Config.Layouts)
+        {
+            var layout = l;
+            menu.DropDownItems.Add(new ToolStripMenuItem(layout.Name, null, (_, _) => SwitchLayout(layout))
+            {
+                Checked = string.Equals(layout.Name, Config.ActiveLayout, StringComparison.OrdinalIgnoreCase),
+            });
+        }
+        if (Config.Layouts.Count > 0) menu.DropDownItems.Add(new ToolStripSeparator());
+        menu.DropDownItems.Add("Save current layout as...", null, (_, _) => SaveLayoutAs());
+        if (Config.Layouts.Count > 0)
+        {
+            var del = new ToolStripMenuItem("Delete layout");
+            foreach (var l in Config.Layouts)
+            {
+                var layout = l;
+                del.DropDownItems.Add(layout.Name, null, (_, _) =>
+                {
+                    Config.Layouts.Remove(layout);
+                    if (string.Equals(Config.ActiveLayout, layout.Name, StringComparison.OrdinalIgnoreCase)) Config.ActiveLayout = "";
+                    Save(Config);
+                    _log.Info($"deleted layout \"{layout.Name}\"");
+                });
+            }
+            menu.DropDownItems.Add(del);
+        }
+        return menu;
+    }
+
+    public void SwitchLayout(SavedLayout layout)
+    {
+        if (_overlays.Count > 0) SetEditMode(false);
+        int n = layout.ApplyTo(Config);
+        _log.Info($"switched to layout \"{layout.Name}\" ({n} widget(s) changed)");
+        Commit();
+    }
+
+    public void SaveLayoutAs()
+    {
+        string suggested = Config.ActiveLayout.Length > 0 ? Config.ActiveLayout : $"Layout {Config.Layouts.Count + 1}";
+        string? name = TextPrompt.Ask("Save layout", "Name for the current layout (which widgets are shown, and where):", suggested);
+        if (string.IsNullOrWhiteSpace(name)) return;
+        bool replacing = Config.Layouts.Any(l => string.Equals(l.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        SavedLayout.SaveCurrent(Config, name);
+        Save(Config);
+        _log.Info($"{(replacing ? "updated" : "saved")} layout \"{name.Trim()}\"");
+    }
+
+    // ---------- backup ----------
+
+    private void BackUp()
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Title = "Back up EdgeWidgets",
+            Filter = "EdgeWidgets backup (*.json)|*.json",
+            FileName = $"EdgeWidgets backup {DateTime.Now:yyyy-MM-dd}.json",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dlg.ShowDialog() != DialogResult.OK) return;
+        try
+        {
+            ConfigBackup.Write(Config, dlg.FileName);
+            _log.Info($"backed up {Config.Widgets.Count} widget(s) to {dlg.FileName}");
+            _tray.ShowBalloonTip(3000, "EdgeWidgets", $"Backed up {Config.Widgets.Count} widget(s) and {Config.Layouts.Count} layout(s).", ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Couldn't write the backup: " + ex.Message, "EdgeWidgets", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void Restore()
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = "Restore EdgeWidgets from a backup",
+            Filter = "EdgeWidgets backup (*.json)|*.json|All files (*.*)|*.*",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dlg.ShowDialog() != DialogResult.OK) return;
+        var cfg = ConfigBackup.Read(dlg.FileName, out var error);
+        if (cfg is null)
+        {
+            MessageBox.Show("Couldn't restore: " + error, "EdgeWidgets", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var answer = MessageBox.Show(
+            $"Replace your current {Config.Widgets.Count} widget(s) and settings with the {cfg.Widgets.Count} widget(s) " +
+            $"and {cfg.Layouts.Count} layout(s) in this backup?\n\nYour current setup is kept as config.json.bak.",
+            "Restore from backup", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+        if (answer != DialogResult.OK) return;
+        if (_overlays.Count > 0) SetEditMode(false);
+        Config = cfg;
+        _log.Info($"restored {cfg.Widgets.Count} widget(s) from {dlg.FileName}");
+        ApplyConfiguredLogLevel(Config);
+        ApplyHotkey();
+        Commit();
+    }
+
     private void Reload()
     {
         _log.Info("config file changed, reloading");
@@ -347,7 +453,19 @@ internal sealed class TrayApp : ApplicationContext
         return _bridge.IsLinked(id) ? status + " (extension)" : status;
     }
 
-    public void AddWidget(IWin32Window? owner)
+    public void AddWidget(IWin32Window? owner) => AddWidget(owner, null, null, null);
+
+    /// <summary>Opens the add dialog filled in with a page sent by the extension's button.</summary>
+    private void AddFromExtension(string url, string title, string? profile)
+    {
+        if (_addingFromExtension) return;
+        _addingFromExtension = true;
+        try { AddWidget(null, url, title, profile); }
+        finally { _addingFromExtension = false; }
+    }
+    private bool _addingFromExtension;
+
+    private void AddWidget(IWin32Window? owner, string? url, string? title, string? profile)
     {
         var monitors = MonitorLayout.QueryAll();
         var active = owner is not null && GetWindowRect(owner.Handle, out var ownerRect)
@@ -363,7 +481,28 @@ internal sealed class TrayApp : ApplicationContext
             Monitor = active.DeviceName,
             MonitorDpi = active.Dpi,
         };
+        if (url is not null)
+        {
+            def.Url = url;
+            def.Name = WidgetPreset.NameFromTitle(title, url);
+            if (!string.IsNullOrEmpty(profile)) def.EdgeProfile = profile;
+            var preset = WidgetPreset.ForUrl(url);
+            if (preset is not null)
+            {
+                def.Zoom = preset.Zoom;
+                def.Css = preset.Css;
+                def.TitleMatch = preset.TitleMatch;
+                def.Width = (int)Math.Round(preset.Width * scale);
+                def.Height = (int)Math.Round(preset.Height * scale);
+            }
+        }
         using var dlg = new WidgetEditorDialog(def, isNew: true, monitors, active.DeviceName);
+        if (url is not null)
+        {
+            dlg.Text = "Add widget";
+            dlg.TopMost = true; // Edge has the focus when the button is clicked
+            dlg.Shown += (_, _) => dlg.Activate();
+        }
         if (dlg.ShowDialog(owner) != DialogResult.OK) return;
         var w = dlg.Result;
         var mon = dlg.SelectedMonitor;
@@ -554,6 +693,7 @@ internal sealed class TrayApp : ApplicationContext
             null, (_, _) => SetEditMode(!InEditMode)));
         string peekText = ActiveHotkeyText is { } hkText ? $"Show widgets on top\t{hkText}" : "Show widgets on top";
         _menu.Items.Add(peekText, null, (_, _) => _supervisor.Peek());
+        _menu.Items.Add(BuildLayoutsMenu());
         _menu.Items.Add("Settings...", null, (_, _) => ShowManager());
         string ext = _bridge.IsConnected ? $"Edge extension: connected ({_bridge.LinkedCount} linked)" : "Set up Edge extension...";
         _menu.Items.Add(ext, null, (_, _) => ShowExtensionSetup());
@@ -564,6 +704,10 @@ internal sealed class TrayApp : ApplicationContext
         advanced.DropDownItems.Add("Open config file", null, (_, _) => Open(_store.Path));
         advanced.DropDownItems.Add("Open log folder", null, (_, _) => Open(_logDir));
         advanced.DropDownItems.Add("Reload config", null, (_, _) => Reload());
+        advanced.DropDownItems.Add(new ToolStripSeparator());
+        advanced.DropDownItems.Add("Back up widgets to a file...", null, (_, _) => BackUp());
+        advanced.DropDownItems.Add("Restore from a backup...", null, (_, _) => Restore());
+        advanced.DropDownItems.Add(new ToolStripSeparator());
         advanced.DropDownItems.Add("Check for updates now", null, async (_, _) => await CheckForUpdatesAsync(userAsked: true));
         _menu.Items.Add(advanced);
         _menu.Items.Add("Quit", null, (_, _) => Quit());

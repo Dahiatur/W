@@ -3,7 +3,8 @@
 // It reports the tabs of app-mode windows (the widgets are Edge --app windows) to the app
 // through native messaging, and carries out what the app asks for on a given tab: per-tab
 // zoom (normal tabs of the same site are not affected), custom CSS and reloads. It never
-// reads page content and only acts on tabs the app names.
+// reads page content and only acts on tabs the app names. The toolbar button (or the page's
+// right-click menu) sends the current page to the app to be added as a widget.
 
 const HOST = "com.edgewidgets.bridge";
 let port = null;
@@ -58,11 +59,41 @@ async function onHostMessage(msg) {
       case "apply": await apply(msg); break;
       case "reload": await chrome.tabs.reload(msg.tabId); break;
       case "report": await report(); break;
+      case "outline": send({ type: "outline", requestId: msg.requestId, tabId: msg.tabId, items: await outline(msg.tabId) }); return;
     }
     if (msg.requestId) send({ type: "done", requestId: msg.requestId, ok: true });
   } catch (e) {
     if (msg.requestId) send({ type: "done", requestId: msg.requestId, ok: false, error: String(e) });
   }
+}
+
+// The page's layout landmarks (header, navigation, side panels...), used to write compact styles.
+// Only structural elements are listed, never text content such as event or message titles.
+async function outline(tabId) {
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      const roles = new Set(["banner", "navigation", "complementary", "main", "toolbar", "search", "tablist", "region", "contentinfo", "dialog"]);
+      const tags = new Set(["HEADER", "NAV", "ASIDE", "MAIN", "FOOTER"]);
+      const out = [];
+      const depthOf = (el) => { let d = 0; for (let p = el.parentElement; p; p = p.parentElement) d++; return d; };
+      for (const el of document.querySelectorAll("body *")) {
+        const role = el.getAttribute("role");
+        if (!tags.has(el.tagName) && !roles.has(role)) continue;
+        const b = el.getBoundingClientRect();
+        if (b.width < 8 || b.height < 8) continue;
+        out.push({
+          depth: depthOf(el), tag: el.tagName.toLowerCase(), id: el.id || "", role: role || "",
+          label: (el.getAttribute("aria-label") || "").slice(0, 40),
+          cls: [...el.classList].slice(0, 4).join(" "),
+          x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height),
+        });
+        if (out.length >= 120) break;
+      }
+      return { url: location.origin + location.pathname, vw: innerWidth, vh: innerHeight, items: out };
+    },
+  });
+  return r ? r.result : null;
 }
 
 async function apply({ tabId, zoom, css }) {
@@ -120,5 +151,24 @@ chrome.windows.onRemoved.addListener(reportSoon);
 chrome.alarms.create("reconnect", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(() => { if (!port) connect(); else report(); retryFailed(); });
 chrome.runtime.onStartup.addListener(connect);
-chrome.runtime.onInstalled.addListener(connect);
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({ id: "add-widget", title: "Add this page as an EdgeWidgets widget", contexts: ["page", "action"] }, () => void chrome.runtime.lastError);
+  connect();
+});
+
+// "Add as widget": the app opens its widget dialog filled in with this page.
+async function addAsWidget(tab) {
+  if (!tab || !/^https?:/.test(tab.url || "")) { flash(tab, "x"); return; }
+  connect();
+  if (!port) { flash(tab, "!"); return; }
+  send({ type: "addWidget", url: tab.url, title: tab.title || "" });
+  flash(tab, "+");
+}
+function flash(tab, text) {
+  if (!tab) return;
+  chrome.action.setBadgeText({ tabId: tab.id, text });
+  setTimeout(() => chrome.action.setBadgeText({ tabId: tab.id, text: "" }), 2500);
+}
+chrome.action.onClicked.addListener(addAsWidget);
+chrome.contextMenus.onClicked.addListener((info, tab) => { if (info.menuItemId === "add-widget") addAsWidget(tab); });
 connect();

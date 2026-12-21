@@ -81,6 +81,9 @@ public sealed class BridgeMessage
     public string? RequestId { get; set; }
     public bool? Ok { get; set; }
     public string? Error { get; set; }
+    /// <summary>"addWidget": the page the user asked to turn into a widget.</summary>
+    public string? Url { get; set; }
+    public string? Title { get; set; }
 
     public static readonly JsonSerializerOptions Json = new()
     {

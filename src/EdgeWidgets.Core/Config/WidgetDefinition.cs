@@ -94,4 +94,10 @@ public sealed class EdgeWidgetsConfig
     public bool CheckForUpdates { get; set; } = true;
 
     public List<WidgetDefinition> Widgets { get; set; } = new();
+
+    /// <summary>Saved arrangements of widgets you can switch between from the tray.</summary>
+    public List<SavedLayout> Layouts { get; set; } = new();
+
+    /// <summary>Name of the layout last switched to or saved ("" if none).</summary>
+    public string ActiveLayout { get; set; } = "";
 }

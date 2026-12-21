@@ -93,6 +93,10 @@ public sealed class ConfigStore
             ? LogLevelParser.ToConfigString(parsedLevel)
             : "info";
         cfg.Widgets ??= new();
+        cfg.Layouts ??= new();
+        cfg.Layouts.RemoveAll(l => l is null || string.IsNullOrWhiteSpace(l.Name));
+        foreach (var l in cfg.Layouts) l.Items ??= new();
+        cfg.ActiveLayout ??= "";
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var w in cfg.Widgets)
         {
