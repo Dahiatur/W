@@ -1,3 +1,4 @@
+using EdgeWidgets.Core.Diagnostics;
 using static EdgeWidgets.Core.Native.NativeMethods;
 
 namespace EdgeWidgets.Core.Layering;
@@ -18,6 +19,13 @@ public sealed class DesktopLayer : IDisposable
     private bool _raised;
 
     public Action<string>? Log { get; set; }
+    public Action<LogLevel, string>? LogEx { get; set; }
+
+    private void WriteLog(LogLevel level, string msg)
+    {
+        if (LogEx is not null) LogEx(level, msg);
+        else Log?.Invoke(msg);
+    }
 
     public DesktopLayer()
     {
@@ -69,7 +77,7 @@ public sealed class DesktopLayer : IDisposable
         if (!_widgets.Contains(hwnd)) return;
         if (IsIconic(hwnd))
         {
-            Log?.Invoke($"0x{hwnd:X} was minimised, restoring");
+            WriteLog(LogLevel.Warn, $"0x{hwnd:X} was minimised, restoring");
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             if (_raised) Raise(hwnd); else ToBottom(hwnd);
         }
@@ -83,7 +91,7 @@ public sealed class DesktopLayer : IDisposable
             if (ev == EVENT_SYSTEM_FOREGROUND) OnForeground(hwnd);
             else if (ev == EVENT_SYSTEM_MINIMIZESTART && _widgets.Contains(hwnd)) Enforce(hwnd);
         }
-        catch (Exception ex) { Log?.Invoke($"WinEvent handler error: {ex.Message}"); }
+        catch (Exception ex) { WriteLog(LogLevel.Error, $"WinEvent handler error: {ex.Message}"); }
     }
 
     private static bool IsDesktop(IntPtr h)

@@ -8,10 +8,13 @@ namespace EdgeWidgets.App;
 internal sealed class WidgetEditorDialog : Form
 {
     private readonly WidgetDefinition _def;
+    private readonly bool _isNew;
+    private MonitorSnapshot _selectedMonitor;
     private readonly ComboBox _preset = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly TextBox _name = new() { Dock = DockStyle.Fill };
     private readonly TextBox _url = new() { Dock = DockStyle.Fill };
     private readonly ComboBox _profile = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+    private readonly ComboBox _monitor = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly TextBox _title = new() { Dock = DockStyle.Fill, PlaceholderText = "optional, e.g. Calendar" };
     private readonly ComboBox _zoom = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly TrackBar _opacity = new() { Minimum = 20, Maximum = 100, TickFrequency = 10, Dock = DockStyle.Fill };
@@ -19,12 +22,21 @@ internal sealed class WidgetEditorDialog : Form
     private readonly NumericUpDown _corners = new() { Minimum = 0, Maximum = 64, Width = 80 };
     private readonly CheckBox _enabled = new() { Text = "Show this widget", AutoSize = true };
 
+    private sealed record MonitorItem(MonitorSnapshot Snapshot, int Index)
+    {
+        public override string ToString() => Snapshot.DisplayLabel(Index);
+    }
+
     /// <summary>The edited copy. Only valid after OK.</summary>
     public WidgetDefinition Result => _def;
 
-    public WidgetEditorDialog(WidgetDefinition def, bool isNew)
+    /// <summary>The monitor selected in the dialog.</summary>
+    public MonitorSnapshot SelectedMonitor => _selectedMonitor;
+
+    public WidgetEditorDialog(WidgetDefinition def, bool isNew, IReadOnlyList<MonitorSnapshot>? monitors = null, string? initialMonitorDevice = null)
     {
         _def = def.Clone();
+        _isNew = isNew;
         Text = isNew ? "Add widget" : $"Edit widget: {def.Name}";
         Icon = AppIcon.Create();
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -60,6 +72,21 @@ internal sealed class WidgetEditorDialog : Form
         _profile.SelectedItem = profiles.FirstOrDefault(p => p.Directory.Equals(_def.EdgeProfile, StringComparison.OrdinalIgnoreCase))
                                 ?? profiles[0];
         Row("Edge profile", _profile);
+
+        var mons = monitors ?? MonitorLayout.QueryAll();
+        string? wantedMon = !string.IsNullOrWhiteSpace(_def.Monitor) ? _def.Monitor : initialMonitorDevice;
+        for (int i = 0; i < mons.Count; i++)
+            _monitor.Items.Add(new MonitorItem(mons[i], i));
+        var initialItem = _monitor.Items.Cast<MonitorItem>()
+            .FirstOrDefault(m => wantedMon is not null && m.Snapshot.DeviceName.Equals(wantedMon, StringComparison.OrdinalIgnoreCase))
+            ?? _monitor.Items.Cast<MonitorItem>().FirstOrDefault(m => m.Snapshot.IsPrimary)
+            ?? (MonitorItem)_monitor.Items[0]!;
+        _monitor.SelectedItem = initialItem;
+        _selectedMonitor = initialItem.Snapshot;
+        if (_def.MonitorDpi <= 0) _def.MonitorDpi = _selectedMonitor.Dpi;
+        _monitor.SelectedIndexChanged += (_, _) => OnMonitorChanged();
+        Row("Monitor", _monitor);
+
         Row("Window title contains", _title);
 
         foreach (var s in ZoomController.Steps.Where(s => s is >= 0.5 and <= 2.0)) _zoom.Items.Add($"{s * 100:0}%");
@@ -115,6 +142,8 @@ internal sealed class WidgetEditorDialog : Form
             _def.Name = string.IsNullOrWhiteSpace(_name.Text) ? u.Host : _name.Text.Trim();
             _def.Url = u.ToString();
             _def.EdgeProfile = ((BrowserProfile)_profile.SelectedItem!).Directory;
+            _def.Monitor = _selectedMonitor.DeviceName;
+            _def.MonitorDpi = _selectedMonitor.Dpi;
             _def.TitleMatch = _title.Text.Trim();
             _def.Zoom = double.Parse(((string)_zoom.SelectedItem!).TrimEnd('%')) / 100.0;
             _def.Opacity = _opacity.Value / 100.0;
@@ -129,15 +158,40 @@ internal sealed class WidgetEditorDialog : Form
         _zoom.SelectedItem = _zoom.Items.Cast<string>().FirstOrDefault(s => s == want) ?? "100%";
     }
 
+    private void OnMonitorChanged()
+    {
+        if (_monitor.SelectedItem is not MonitorItem next || next.Snapshot == _selectedMonitor) return;
+        var prev = _selectedMonitor;
+        var cur = next.Snapshot;
+        double ratio = prev.Dpi > 0 ? (double)cur.Dpi / prev.Dpi : 1.0;
+        var wa = cur.WorkingArea;
+        _def.Width = Math.Clamp((int)Math.Round(_def.Width * ratio), 120, Math.Max(120, wa.Width));
+        _def.Height = Math.Clamp((int)Math.Round(_def.Height * ratio), 120, Math.Max(120, wa.Height));
+
+        if (!_isNew)
+        {
+            int dx = _def.X - prev.WorkingArea.Left;
+            int dy = _def.Y - prev.WorkingArea.Top;
+            _def.X = Math.Clamp(wa.Left + dx, wa.Left, Math.Max(wa.Left, wa.Right - _def.Width));
+            _def.Y = Math.Clamp(wa.Top + dy, wa.Top, Math.Max(wa.Top, wa.Bottom - _def.Height));
+        }
+
+        _selectedMonitor = cur;
+        _def.Monitor = cur.DeviceName;
+        _def.MonitorDpi = cur.Dpi;
+    }
+
     private void ApplyPreset()
     {
         if (_preset.SelectedItem is not WidgetPreset p) return;
-        double scale = DeviceDpi / 96.0;
+        double scale = _selectedMonitor.Scale;
         _name.Text = p.Name.Split(" (")[0];
         _url.Text = p.Url;
         _title.Text = p.TitleMatch;
         SelectZoom(p.Zoom);
-        _def.Width = (int)(p.Width * scale);
-        _def.Height = (int)(p.Height * scale);
+        _def.Width = (int)Math.Round(p.Width * scale);
+        _def.Height = (int)Math.Round(p.Height * scale);
+        _def.Monitor = _selectedMonitor.DeviceName;
+        _def.MonitorDpi = _selectedMonitor.Dpi;
     }
 }

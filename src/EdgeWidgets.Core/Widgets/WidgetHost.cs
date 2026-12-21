@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using EdgeWidgets.Core.Config;
+using EdgeWidgets.Core.Diagnostics;
 using EdgeWidgets.Core.Launching;
 using EdgeWidgets.Core.Layering;
 using EdgeWidgets.Core.Windows;
@@ -25,7 +26,7 @@ public sealed class WidgetHost
     private readonly IBrowserLauncher _launcher;
     private readonly WindowFinder _finder;
     private readonly DesktopLayer _layer;
-    private readonly Action<string> _log;
+    private readonly Action<LogLevel, string> _log;
 
     private HashSet<IntPtr>? _snapshot;
     private readonly Stopwatch _launchClock = new();
@@ -35,22 +36,31 @@ public sealed class WidgetHost
     private Insets? _insets;
     private bool _insetsMeasured;
     private RECT _expectedWindowRect;
+    private uint _lastWindowDpi;
+    private IReadOnlyList<MonitorSnapshot> _monitors;
 
     public WidgetDefinition Definition { get; private set; }
+    public ResolvedPlacement Placement { get; private set; }
+    public RECT EffectiveTargetRect => Placement.Rect;
     public IntPtr Hwnd { get; private set; }
     public WidgetState State { get; private set; } = WidgetState.Stopped;
     public string Status { get; private set; } = "stopped";
 
     private readonly string _scope;
 
-    public WidgetHost(WidgetDefinition def, string scope, IBrowserLauncher launcher, WindowFinder finder, DesktopLayer layer, Action<string> log)
+    public WidgetHost(WidgetDefinition def, string scope, IBrowserLauncher launcher, WindowFinder finder, DesktopLayer layer, Action<string> log, IReadOnlyList<MonitorSnapshot>? monitors = null)
+        : this(def, scope, launcher, finder, layer, (_, m) => log(m), monitors) { }
+
+    public WidgetHost(WidgetDefinition def, string scope, IBrowserLauncher launcher, WindowFinder finder, DesktopLayer layer, Action<LogLevel, string> log, IReadOnlyList<MonitorSnapshot>? monitors = null)
     {
         _scope = scope;
         Definition = def.Clone();
+        _monitors = monitors ?? MonitorLayout.QueryAll();
+        Placement = MonitorLayout.Resolve(Definition, _monitors);
         _launcher = launcher;
         _finder = finder;
         _layer = layer;
-        _log = m => log($"[{Definition.Name}#{Definition.Id}] {m}");
+        _log = (lvl, m) => log(lvl, $"[{Definition.Name}#{Definition.Id}] {m}");
     }
 
     public bool IsLaunching => State == WidgetState.Launching;
@@ -61,7 +71,7 @@ public sealed class WidgetHost
     /// <summary>Takes over an existing window (one this manager tagged in an earlier run).</summary>
     public void Adopt(IntPtr hwnd)
     {
-        _log($"re-adopting existing window 0x{hwnd:X}");
+        _log(LogLevel.Info, $"re-adopting existing window 0x{hwnd:X}");
         Attach(hwnd);
     }
 
@@ -80,9 +90,10 @@ public sealed class WidgetHost
     public void BeginLaunch()
     {
         _snapshot = _finder.Snapshot();
+        var t = EffectiveTargetRect;
         var req = new AppWindowRequest(Definition.Id, Definition.Url, Definition.EdgeProfile,
-            Definition.X, Definition.Y, Definition.Width, Definition.Height);
-        _log($"launching: {_launcher.BuildArguments(req)}");
+            t.Left, t.Top, t.Width, t.Height);
+        _log(LogLevel.Info, $"launching: {_launcher.BuildArguments(req)}");
         try
         {
             _launcher.Launch(req);
@@ -92,7 +103,7 @@ public sealed class WidgetHost
         }
         catch (Exception ex)
         {
-            Fail($"launch failed: {ex.Message}");
+            Fail($"launch failed: {ex.Message}", LogLevel.Error);
         }
     }
 
@@ -128,11 +139,11 @@ public sealed class WidgetHost
         // A sign-in page or slow title: after a while accept any new window.
         if (anyNew is not null && _launchClock.Elapsed > TimeSpan.FromSeconds(10))
         {
-            _log($"title \"{title}\" not seen, taking new window \"{anyNew.Title}\"");
+            _log(LogLevel.Warn, $"title \"{title}\" not seen, taking new window \"{anyNew.Title}\"");
             Attach(anyNew.Handle);
             return;
         }
-        if (_launchClock.Elapsed > LaunchTimeout) Fail("no window appeared within 30 s");
+        if (_launchClock.Elapsed > LaunchTimeout) Fail("no window appeared within 30 s", LogLevel.Error);
     }
 
     private void Attach(IntPtr hwnd)
@@ -141,9 +152,10 @@ public sealed class WidgetHost
         WidgetMarker.Mark(hwnd, _scope, Definition.Id);
         _insetsMeasured = false;
         _insets = null;
+        _lastWindowDpi = GetDpiForWindow(hwnd);
         WindowStyler.StripFrame(hwnd);
         // Size first so Chromium lays out the page at the final size, then measure.
-        var r = TargetRect;
+        var r = EffectiveTargetRect;
         SetWindowPos(hwnd, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, SWP_NOZORDER | SWP_NOACTIVATE);
         TryMeasureInsets();
         ApplyGeometry();
@@ -151,30 +163,28 @@ public sealed class WidgetHost
         State = WidgetState.Running;
         Status = "running";
         _runningClock.Restart();
-        _log($"attached 0x{hwnd:X} \"{TitleOf(hwnd)}\" at {TargetRect}, insets {Insets}");
+        string rescuedNote = Placement.IsRescued ? $" (rescued onto {Placement.Monitor})" : "";
+        _log(Placement.IsRescued ? LogLevel.Warn : LogLevel.Info,
+            $"attached 0x{hwnd:X} \"{TitleOf(hwnd)}\" at {r}{rescuedNote}, dpi {_lastWindowDpi}, insets {Insets}");
     }
 
-    private RECT TargetRect => new()
-    {
-        Left = Definition.X, Top = Definition.Y,
-        Right = Definition.X + Definition.Width, Bottom = Definition.Y + Definition.Height,
-    };
-
-    private double Scale => Hwnd == IntPtr.Zero ? 1.0 : Math.Max(1, GetDpiForWindow(Hwnd)) / 96.0;
+    private double Scale => Hwnd == IntPtr.Zero ? Math.Max(1.0, Placement.Dpi / 96.0) : Math.Max(1, GetDpiForWindow(Hwnd)) / 96.0;
 
     private Insets Insets => _insets ?? Scaled(FallbackInsets96);
 
-    private Insets Scaled(Insets i)
-    {
-        double s = Scale;
-        return new Insets((int)Math.Round(i.Left * s), (int)Math.Round(i.Top * s), (int)Math.Round(i.Right * s), (int)Math.Round(i.Bottom * s));
-    }
+    private Insets Scaled(Insets i) => ScaleInsets(i, Scale);
+
+    private static Insets ScaleInsets(Insets i, double ratio) => new(
+        Math.Max(0, (int)Math.Round(i.Left * ratio)),
+        Math.Max(0, (int)Math.Round(i.Top * ratio)),
+        Math.Max(0, (int)Math.Round(i.Right * ratio)),
+        Math.Max(0, (int)Math.Round(i.Bottom * ratio)));
 
     private void TryMeasureInsets()
     {
         if (WindowStyler.MeasureContentInsets(Hwnd) is not Insets m) return;
         // Ignore a measurement taken before the page HWND has been laid out.
-        if (m.Top > 200 || m.Left > 100 || m.Right > 100 || m.Bottom > 100) return;
+        if (!WindowStyler.IsPlausibleInsets(m, Scale)) return;
         _insetsMeasured = true;
         if (_insets != m)
         {
@@ -186,7 +196,7 @@ public sealed class WidgetHost
     /// <summary>Places the window so its page area covers the target rect, then clips and fades it.</summary>
     private void ApplyGeometry()
     {
-        var target = TargetRect;
+        var target = EffectiveTargetRect;
         _expectedWindowRect = WindowStyler.Expand(target, Insets);
         var w = _expectedWindowRect;
         SetWindowPos(Hwnd, IntPtr.Zero, w.Left, w.Top, w.Width, w.Height, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -202,11 +212,65 @@ public sealed class WidgetHost
     public void EnsureClip()
     {
         if (State != WidgetState.Running || !IsWindow(Hwnd)) return;
-        var i = Insets;
-        int type = GetWindowRgnBox(Hwnd, out var box);
-        bool ok = type > 1 && box.Left == i.Left && box.Top == i.Top &&
-                  Math.Abs(box.Width - Definition.Width) <= 1 && Math.Abs(box.Height - Definition.Height) <= 1;
-        if (!ok) WindowStyler.ClipToContent(Hwnd, TargetRect, i, (int)Math.Round(Definition.CornerRadius * Scale));
+        try
+        {
+            var target = EffectiveTargetRect;
+            var i = Insets;
+            int type = GetWindowRgnBox(Hwnd, out var box);
+            bool rgnOk = type > 1 && box.Left == i.Left && box.Top == i.Top &&
+                         Math.Abs(box.Width - target.Width) <= 1 && Math.Abs(box.Height - target.Height) <= 1;
+            bool backdropBad = WindowStyler.HasDwmBackdrop(Hwnd);
+            if (!rgnOk || backdropBad)
+            {
+                _log(LogLevel.Warn, $"re-applying clip (rgnOk={rgnOk}, type={type}, box={box}, expected=({i.Left},{i.Top}) {target.Width}x{target.Height}, dwmBackdrop={backdropBad})");
+                WindowStyler.ClipToContent(Hwnd, target, i, (int)Math.Round(Definition.CornerRadius * Scale));
+            }
+        }
+        catch (Exception ex)
+        {
+            _log(LogLevel.Error, $"EnsureClip failed: {ex}");
+        }
+    }
+
+    private void CheckDpiChange()
+    {
+        if (State != WidgetState.Running || !IsWindow(Hwnd)) return;
+        uint dpi = GetDpiForWindow(Hwnd);
+        if (dpi == 0 || dpi == _lastWindowDpi) return;
+        _log(LogLevel.Info, $"window DPI changed {_lastWindowDpi} -> {dpi}, re-measuring insets");
+        if (_insets is Insets prev && _lastWindowDpi > 0)
+            _insets = ScaleInsets(prev, (double)dpi / _lastWindowDpi);
+        _lastWindowDpi = dpi;
+        _insetsMeasured = false;
+        ApplyGeometry();
+        TryMeasureInsets();
+    }
+
+    /// <summary>Re-resolves placement after a monitor topology or DPI change.</summary>
+    public void OnDisplayChanged(IReadOnlyList<MonitorSnapshot> monitors)
+    {
+        _monitors = monitors;
+        var prev = Placement;
+        Placement = MonitorLayout.Resolve(Definition, monitors);
+        if (prev.IsRescued != Placement.IsRescued)
+        {
+            _log(Placement.IsRescued ? LogLevel.Warn : LogLevel.Info,
+                Placement.IsRescued
+                    ? $"monitor \"{Definition.Monitor}\" unavailable; rescued widget to {Placement.Monitor} at {Placement.Rect}"
+                    : $"monitor \"{Definition.Monitor}\" available again; restored widget to {Placement.Rect}");
+        }
+        else if (!prev.Rect.Equals(Placement.Rect))
+        {
+            _log(LogLevel.Info, $"display changed; updated target rect to {Placement.Rect} (dpi {Placement.Dpi})");
+        }
+
+        if (State != WidgetState.Running || !IsWindow(Hwnd)) return;
+        _lastWindowDpi = GetDpiForWindow(Hwnd);
+        _insetsMeasured = false;
+        if (prev.Dpi != Placement.Dpi && _insets is Insets prevIns && prev.Dpi > 0)
+            _insets = ScaleInsets(prevIns, (double)Placement.Dpi / prev.Dpi);
+        ApplyGeometry();
+        TryMeasureInsets();
     }
 
     private void TickRunning()
@@ -215,18 +279,19 @@ public sealed class WidgetHost
         {
             _layer.Remove(Hwnd);
             Hwnd = IntPtr.Zero;
-            Fail("window closed or Edge exited");
+            Fail("window closed or Edge exited", LogLevel.Warn);
             return;
         }
         if (_runningClock.Elapsed > StableAfter) _failures = 0;
 
         if (WindowStyler.NeedsRestyle(Hwnd))
         {
-            _log("Edge restored the frame or taskbar style, re-stripping");
+            _log(LogLevel.Warn, "Edge restored the frame or taskbar style, re-stripping");
             WindowStyler.StripFrame(Hwnd);
             ApplyGeometry();
         }
         _layer.Enforce(Hwnd);
+        CheckDpiChange();
         EnsureClip();
         if (!_insetsMeasured) TryMeasureInsets();
 
@@ -235,12 +300,12 @@ public sealed class WidgetHost
         if (!IsIconic(Hwnd) && (now.Left != _expectedWindowRect.Left || now.Top != _expectedWindowRect.Top ||
                                 now.Width != _expectedWindowRect.Width || now.Height != _expectedWindowRect.Height))
         {
-            _log($"moved to {now}, putting back to {_expectedWindowRect}");
+            _log(LogLevel.Warn, $"moved to {now}, putting back to {_expectedWindowRect}");
             ApplyGeometry();
         }
     }
 
-    private void Fail(string why)
+    private void Fail(string why, LogLevel level = LogLevel.Error)
     {
         _failures++;
         // 2 s, 5 s, 15 s, 30 s, then every 60 s.
@@ -249,25 +314,35 @@ public sealed class WidgetHost
         _nextLaunchAt = DateTime.UtcNow.AddSeconds(delay);
         State = WidgetState.WaitingToLaunch;
         Status = $"{why}; retrying in {delay}s";
-        _log(Status);
+        _log(level, Status);
     }
 
-    /// <summary>Applies an edited definition. Returns false if the window must be relaunched.</summary>
-    public void Update(WidgetDefinition def)
+    /// <summary>Applies an edited definition.</summary>
+    public void Update(WidgetDefinition def, IReadOnlyList<MonitorSnapshot>? monitors = null)
     {
         var old = Definition;
+        var oldPlacement = Placement;
         Definition = def.Clone();
+        if (monitors is not null) _monitors = monitors;
+        Placement = MonitorLayout.Resolve(Definition, _monitors);
         if (State != WidgetState.Running) return;
         if (old.NeedsRelaunch(def))
         {
-            _log("URL or profile changed, relaunching");
+            _log(LogLevel.Info, "URL or profile changed, relaunching");
             Close();
             RequestStart();
         }
-        else if (!old.SameGeometry(def))
+        else if (!old.SameGeometry(def) || !oldPlacement.Rect.Equals(Placement.Rect))
         {
-            _log($"geometry changed to {TargetRect}");
+            _log(LogLevel.Debug, $"geometry changed to {EffectiveTargetRect}");
+            if (oldPlacement.Dpi != Placement.Dpi)
+            {
+                if (_insets is Insets prevIns && oldPlacement.Dpi > 0)
+                    _insets = ScaleInsets(prevIns, (double)Placement.Dpi / oldPlacement.Dpi);
+                _insetsMeasured = false;
+            }
             ApplyGeometry();
+            CheckDpiChange();
         }
     }
 
@@ -279,7 +354,8 @@ public sealed class WidgetHost
     {
         if (State != WidgetState.Running || !IsWindow(Hwnd)) return false;
         bool ok = ZoomController.Apply(Hwnd, Definition.Zoom);
-        _log(ok ? $"zoom set to {ZoomController.Snap(Definition.Zoom):P0}" : "could not focus the widget to set zoom");
+        _log(ok ? LogLevel.Info : LogLevel.Warn,
+            ok ? $"zoom set to {ZoomController.Snap(Definition.Zoom):P0}" : "could not focus the widget to set zoom");
         return ok;
     }
 
@@ -294,7 +370,7 @@ public sealed class WidgetHost
                 WidgetMarker.Unmark(Hwnd);
                 PostMessage(Hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
             }
-            _log("closed");
+            _log(LogLevel.Info, "closed");
         }
         Hwnd = IntPtr.Zero;
         State = WidgetState.Stopped;

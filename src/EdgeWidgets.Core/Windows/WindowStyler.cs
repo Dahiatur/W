@@ -9,7 +9,7 @@ public readonly record struct Insets(int Left, int Top, int Right, int Bottom)
 }
 
 /// <summary>The styles a window had before we touched it, so it can be put back.</summary>
-public sealed record OriginalWindowState(long Style, long ExStyle, IntPtr Parent, RECT Rect);
+public sealed record OriginalWindowState(long Style, long ExStyle, IntPtr Parent, RECT Rect, int BackdropType = 0);
 
 /// <summary>Strips the frame from a browser window and hides it from the taskbar and Alt-Tab.</summary>
 public static class WindowStyler
@@ -19,7 +19,8 @@ public static class WindowStyler
     public static OriginalWindowState Capture(IntPtr hwnd)
     {
         GetWindowRect(hwnd, out var r);
-        return new OriginalWindowState(Style(hwnd), ExStyle(hwnd), RealParent(hwnd), r);
+        int sbt = DwmGetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, out int val, sizeof(int)) == 0 ? val : 0;
+        return new OriginalWindowState(Style(hwnd), ExStyle(hwnd), RealParent(hwnd), r, sbt);
     }
 
     /// <summary>True if the frame or taskbar presence has come back (Edge sometimes restores it).</summary>
@@ -42,6 +43,39 @@ public static class WindowStyler
         if (visible) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        DisableDwmBackdrop(hwnd);
+    }
+
+    /// <summary>
+    /// On Windows 11, Edge sets DWMWA_SYSTEMBACKDROP_TYPE (Mica) on its frame, which DWM paints
+    /// across the entire unclipped WindowRect ignoring SetWindowRgn. Disable it so the clipped
+    /// title-bar and border strips stay transparent.
+    /// </summary>
+    public static void DisableDwmBackdrop(IntPtr hwnd)
+    {
+        var zero = new MARGINS();
+        DwmExtendFrameIntoClientArea(hwnd, ref zero);
+        int backdropNone = DWMSBT_NONE;
+        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropNone, sizeof(int));
+        int ncrpDisabled = DWMNCRP_DISABLED;
+        DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref ncrpDisabled, sizeof(int));
+    }
+
+    public static bool HasDwmBackdrop(IntPtr hwnd) =>
+        DwmGetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, out int sbt, sizeof(int)) == 0 &&
+        sbt > DWMSBT_NONE;
+
+    public static bool IsPlausibleInsets(Insets m, double scale)
+    {
+        double s = Math.Max(0.5, scale);
+        int minSide = Math.Max(2, (int)Math.Floor(3 * s));
+        int maxSide = (int)Math.Ceiling(24 * s);
+        int minTop = Math.Max(14, (int)Math.Floor(20 * s));
+        int maxTop = (int)Math.Ceiling(72 * s);
+        return m.Left >= minSide && m.Left <= maxSide &&
+               m.Right >= minSide && m.Right <= maxSide &&
+               m.Bottom >= minSide && m.Bottom <= maxSide &&
+               m.Top >= minTop && m.Top <= maxTop;
     }
 
     public const string ContentWindowClass = "Chrome_RenderWidgetHostHWND";
@@ -91,6 +125,7 @@ public static class WindowStyler
     /// <summary>Clips the window to the page area (window coordinates), optionally rounded.</summary>
     public static void ClipToContent(IntPtr hwnd, RECT target, Insets i, int cornerRadius)
     {
+        DisableDwmBackdrop(hwnd);
         int l = i.Left, t = i.Top, r = i.Left + target.Width, b = i.Top + target.Height;
         IntPtr rgn = cornerRadius > 0
             ? CreateRoundRectRgn(l, t, r + 1, b + 1, cornerRadius * 2, cornerRadius * 2)
@@ -122,6 +157,10 @@ public static class WindowStyler
     public static void Restore(IntPtr hwnd, OriginalWindowState s)
     {
         ClearClip(hwnd);
+        int ncrp = DWMNCRP_USEWINDOWSTYLE;
+        DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref ncrp, sizeof(int));
+        int sbt = s.BackdropType;
+        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref sbt, sizeof(int));
         bool visible = IsWindowVisible(hwnd);
         if (visible) ShowWindow(hwnd, SW_HIDE);
         SetStyle(hwnd, s.Style);

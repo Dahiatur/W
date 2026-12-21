@@ -5,7 +5,7 @@ Microsoft Edge profile so you stay signed in. Each widget is an Edge app window 
 that the manager strips of its frame, clips to the page area, hides from the taskbar and Alt-Tab,
 and keeps on the desktop layer.
 
-Status: **M3 (UX)**. Left-click the tray icon for the settings window (add, edit, remove, turn widgets
+Status: **M4 (Polish)**. Left-click the tray icon for the settings window (add, edit, remove, turn widgets
 on and off, start with Windows). **Edit layout** shows a handle over each widget: drag to move, drag
 edges to resize, then Done (or Esc). Outside edit mode widgets are locked. M1 findings: [FINDINGS.md](FINDINGS.md).
 
@@ -22,7 +22,18 @@ On first run it creates `%APPDATA%\EdgeWidgets\config.json` with a Google Calend
 widget at the top right of the main screen. A tray icon shows each widget's status and has
 **Reload config**, **Open config file**, **Open log folder** and **Quit**.
 
-Use `--config <path>` to run with another config file (one manager per config file).
+Use `--config <path>` to run with another config file (one manager per config file), and
+`--log-level <debug|info|warn|error>` to override the log level.
+
+## Installer
+
+Build a per-user Inno Setup installer (installs to `%LOCALAPPDATA%\Programs\EdgeWidgets` so
+**Start with Windows** keeps a stable path across updates):
+
+```powershell
+.\installer\build-installer.ps1                # framework-dependent (~2 MB, needs .NET 8 desktop runtime)
+.\installer\build-installer.ps1 -SelfContained # self-contained (~50 MB, no prerequisites)
+```
 
 ## Config
 
@@ -33,6 +44,7 @@ pixels = 125 physical).
 ```jsonc
 {
   "closeWidgetsOnExit": true,      // Quit closes the widget windows
+  "logLevel": "info",              // debug, info, warn, error
   "widgets": [
     {
       "id": "cal",                 // any unique text
@@ -44,8 +56,11 @@ pixels = 125 physical).
       "opacity": 1.0,              // 0.2 to 1
       "cornerRadius": 12,          // logical pixels, 0 = square
       "enabled": true,
-      "locked": true,              // always locked until edit mode (M3)
-      "zoom": 1.0, "monitor": "", "refreshMinutes": 0   // stored, used from M3/M4
+      "locked": true,              // always locked until edit mode
+      "zoom": 1.0,
+      "monitor": "\\\\.\\DISPLAY1",
+      "monitorDpi": 120,
+      "refreshMinutes": 0          // stored for future use
     }
   ]
 }
@@ -63,6 +78,7 @@ also applies to normal tabs of that site in the same profile.
 ## How it behaves
 
 - **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.
+- **Multi-monitor and mixed DPI.** Widgets can be placed on any monitor and dragged between monitors in Edit layout. If a widget's monitor is unplugged, it is temporarily moved onto the primary screen without overwriting its saved placement, so plugging the monitor back in restores it. If a monitor's DPI changes, the widget scales its size while keeping its top-left corner in place (clamped only if needed to stay on screen) and re-measures Edge's title-bar insets.
 - **Desktop layer.** Widgets sit under all normal windows, show over the desktop on Win+D or when
   you click the desktop, and are restored if minimised.
 - **Self-repair.** If a widget window is closed or Edge crashes, it is relaunched (after 2 s, then

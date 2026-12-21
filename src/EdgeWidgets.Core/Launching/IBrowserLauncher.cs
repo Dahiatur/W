@@ -22,6 +22,9 @@ public interface IBrowserLauncher
     /// <summary>Full path of the browser executable, or null if it is not installed.</summary>
     string? ExecutablePath { get; }
 
+    /// <summary>Browser product version, or null if unavailable.</summary>
+    string? Version => null;
+
     /// <summary>Process names whose windows belong to this browser (e.g. "msedge").</summary>
     IReadOnlyCollection<string> ProcessNames { get; }
 

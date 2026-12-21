@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using EdgeWidgets.Core.Diagnostics;
 
 namespace EdgeWidgets.Core.Config;
 
@@ -88,6 +89,9 @@ public sealed class ConfigStore
     /// <summary>Fixes values a hand-edited file may get wrong.</summary>
     public static void Normalize(EdgeWidgetsConfig cfg)
     {
+        cfg.LogLevel = LogLevelParser.TryParse(cfg.LogLevel, out var parsedLevel)
+            ? LogLevelParser.ToConfigString(parsedLevel)
+            : "info";
         cfg.Widgets ??= new();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var w in cfg.Widgets)
@@ -101,6 +105,7 @@ public sealed class ConfigStore
             w.Url ??= "";
             w.TitleMatch ??= "";
             w.Monitor ??= "";
+            w.MonitorDpi = Math.Max(0, w.MonitorDpi);
             if (string.IsNullOrWhiteSpace(w.EdgeProfile)) w.EdgeProfile = "Default";
             w.Width = Math.Max(120, w.Width);
             w.Height = Math.Max(120, w.Height);

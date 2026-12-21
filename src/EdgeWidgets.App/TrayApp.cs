@@ -3,6 +3,9 @@ using EdgeWidgets.Core.Config;
 using EdgeWidgets.Core.Diagnostics;
 using EdgeWidgets.Core.Launching;
 using EdgeWidgets.Core.Widgets;
+using EdgeWidgets.Core.Windows;
+using Microsoft.Win32;
+using static EdgeWidgets.Core.Native.NativeMethods;
 
 namespace EdgeWidgets.App;
 
@@ -14,6 +17,7 @@ internal sealed class TrayApp : ApplicationContext
 {
     private readonly ConfigStore _store;
     private readonly FileLog _log;
+    private readonly LogLevel? _cliLogLevel;
     private readonly string _logDir;
     private readonly WidgetSupervisor _supervisor;
     private readonly NotifyIcon _tray;
@@ -21,6 +25,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly System.Windows.Forms.Timer _tick;
     private readonly System.Windows.Forms.Timer _clipTick;
     private readonly System.Windows.Forms.Timer _reloadDebounce;
+    private readonly System.Windows.Forms.Timer _displayDebounce;
+    private readonly EventHandler _onDisplayChanged;
     private readonly FileSystemWatcher _watcher;
     private readonly List<EditOverlay> _overlays = new();
     private ManagerForm? _manager;
@@ -28,22 +34,28 @@ internal sealed class TrayApp : ApplicationContext
 
     public EdgeWidgetsConfig Config { get; private set; }
 
-    public TrayApp(string configPath, bool showManager)
+    public TrayApp(string configPath, bool showManager, FileLog? log = null, LogLevel? cliLogLevel = null)
     {
         _store = new ConfigStore(configPath);
         _logDir = Path.Combine(Path.GetDirectoryName(configPath)!, "logs");
-        _log = new FileLog(Path.Combine(_logDir, "edgewidgets.log"));
-        Log($"--- EdgeWidgets manager starting, config {configPath}");
+        _log = log ?? new FileLog(Path.Combine(_logDir, "edgewidgets.log"), cliLogLevel ?? LogLevel.Info);
+        _cliLogLevel = cliLogLevel;
 
         Config = LoadConfig(createIfEmpty: true) ?? new EdgeWidgetsConfig();
+        ApplyConfiguredLogLevel(Config);
 
         IBrowserLauncher launcher = new EdgeLauncher();
         if (launcher.ExecutablePath is null)
         {
+            _log.Error("Microsoft Edge executable was not found.");
             MessageBox.Show("Microsoft Edge was not found.", "EdgeWidgets", MessageBoxButtons.OK, MessageBoxIcon.Error);
             throw new InvalidOperationException("Edge not found");
         }
-        _supervisor = new WidgetSupervisor(launcher, _store.Scope, Log);
+
+        var monitors = MonitorLayout.QueryAll();
+        LogStartupHeader(configPath, launcher, monitors);
+
+        _supervisor = new WidgetSupervisor(launcher, _store.Scope, (lvl, m) => _log.Write(lvl, m));
 
         _menu.Opening += (_, _) => BuildMenu();
         BuildMenu();
@@ -51,7 +63,12 @@ internal sealed class TrayApp : ApplicationContext
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowManager(); };
 
         _reloadDebounce = new System.Windows.Forms.Timer { Interval = 600 };
-        _reloadDebounce.Tick += (_, _) => { _reloadDebounce.Stop(); Reload(); };
+        _reloadDebounce.Tick += (_, _) =>
+        {
+            _reloadDebounce.Stop();
+            try { Reload(); }
+            catch (Exception ex) { _log.Error("Config reload error", ex); }
+        };
         _watcher = new FileSystemWatcher(Path.GetDirectoryName(configPath)!, Path.GetFileName(configPath))
         {
             NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
@@ -60,28 +77,80 @@ internal sealed class TrayApp : ApplicationContext
         var ui = SynchronizationContext.Current!;
         void Changed() => ui.Post(_ =>
         {
-            if (DateTime.UtcNow < _ignoreFileChangesUntil) return; // our own save
-            _reloadDebounce.Stop();
-            _reloadDebounce.Start();
+            try
+            {
+                if (DateTime.UtcNow < _ignoreFileChangesUntil) return; // our own save
+                _reloadDebounce.Stop();
+                _reloadDebounce.Start();
+            }
+            catch (Exception ex) { _log.Error("FileSystemWatcher callback error", ex); }
         }, null);
         _watcher.Changed += (_, _) => Changed();
         _watcher.Created += (_, _) => Changed();
         _watcher.Renamed += (_, _) => Changed();
 
+        foreach (var w in Config.Widgets) MonitorLayout.StampBaselineIfMissing(w, monitors);
+
         _supervisor.Apply(Config);
         _tick = new System.Windows.Forms.Timer { Interval = 1000 };
-        _tick.Tick += (_, _) => { _supervisor.Tick(); ApplyPendingZoom(); };
+        _tick.Tick += (_, _) =>
+        {
+            try { _supervisor.Tick(); ApplyPendingZoom(); }
+            catch (Exception ex) { _log.Error("Supervisor tick error", ex); }
+        };
         _tick.Start();
         // Chromium drops our window region when it resizes; catch that within a frame or two.
         _clipTick = new System.Windows.Forms.Timer { Interval = 100 };
-        _clipTick.Tick += (_, _) => _supervisor.EnsureClips();
+        _clipTick.Tick += (_, _) =>
+        {
+            try { _supervisor.EnsureClips(); }
+            catch (Exception ex) { _log.Error("EnsureClips error", ex); }
+        };
         _clipTick.Start();
+        _displayDebounce = new System.Windows.Forms.Timer { Interval = 300 };
+        _displayDebounce.Tick += (_, _) =>
+        {
+            _displayDebounce.Stop();
+            try { HandleDisplayChanged(); }
+            catch (Exception ex) { _log.Error("Display change handler error", ex); }
+        };
+        _onDisplayChanged = (_, _) => ui.Post(_ =>
+        {
+            try
+            {
+                _displayDebounce.Stop();
+                _displayDebounce.Start();
+            }
+            catch (Exception ex) { _log.Error("DisplaySettingsChanged post error", ex); }
+        }, null);
+        SystemEvents.DisplaySettingsChanged += _onDisplayChanged;
         _supervisor.Tick();
 
         if (showManager || Config.Widgets.Count == 0) ShowManager();
     }
 
-    private void Log(string m) => _log.Write(m);
+    private void Log(string m) => _log.Info(m);
+
+    private void ApplyConfiguredLogLevel(EdgeWidgetsConfig cfg)
+    {
+        if (_cliLogLevel is not null) return;
+        if (LogLevelParser.TryParse(cfg.LogLevel, out var level))
+            _log.MinimumLevel = level;
+    }
+
+    private void LogStartupHeader(string configPath, IBrowserLauncher launcher, IReadOnlyList<MonitorSnapshot> monitors)
+    {
+        var ver = typeof(TrayApp).Assembly.GetName().Version?.ToString() ?? "0.0.0";
+        string arch = Environment.Is64BitOperatingSystem ? "x64" : "x86";
+        _log.Info($"--- EdgeWidgets {ver} starting | OS {Environment.OSVersion.VersionString} ({arch}) | .NET {Environment.Version}");
+        _log.Info($"Browser: {launcher.Name} {launcher.Version ?? "unknown"} ({launcher.ExecutablePath})");
+        _log.Info($"Config: {configPath} (scope {_store.Scope}) | LogLevel: {_log.MinimumLevel}");
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            var m = monitors[i];
+            _log.Info($"Monitor {i + 1}: {m.DeviceName} bounds={m.Bounds} work={m.WorkingArea} dpi={m.Dpi} ({(int)Math.Round(m.Scale * 100)}%) primary={m.IsPrimary}");
+        }
+    }
 
     // ---------- config ----------
 
@@ -91,32 +160,31 @@ internal sealed class TrayApp : ApplicationContext
         try
         {
             cfg = _store.Load(out var warning);
-            if (warning is not null) Log("warning: " + warning);
+            if (warning is not null) _log.Warn(warning);
         }
         catch (Exception ex)
         {
-            Log($"config error: {ex.Message}");
+            _log.Error($"config error: {ex.Message}");
             _tray?.ShowBalloonTip(5000, "EdgeWidgets", $"config.json has an error and was not applied:\n{ex.Message}", ToolTipIcon.Error);
             return null;
         }
         if (createIfEmpty && !File.Exists(_store.Path) && cfg.Widgets.Count == 0)
         {
-            var wa = Screen.PrimaryScreen!.WorkingArea;
-            double scale = GetDpiForSystem() / 96.0;
+            var mon = MonitorLayout.Primary(MonitorLayout.QueryAll());
+            var wa = mon.WorkingArea;
+            double scale = mon.Scale;
             var preset = WidgetPreset.All[0];
             var w = preset.ToDefinition(0, 0, scale);
-            w.X = wa.Right - w.Width - (int)(24 * scale);
-            w.Y = wa.Top + (int)(24 * scale);
-            w.Monitor = Screen.PrimaryScreen.DeviceName;
+            w.X = wa.Right - w.Width - (int)Math.Round(24 * scale);
+            w.Y = wa.Top + (int)Math.Round(24 * scale);
+            w.Monitor = mon.DeviceName;
+            w.MonitorDpi = mon.Dpi;
             cfg.Widgets.Add(w);
             Save(cfg);
             Log($"created {_store.Path} with a Google Calendar widget");
         }
         return cfg;
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern uint GetDpiForSystem();
 
     private void Save(EdgeWidgetsConfig cfg)
     {
@@ -134,9 +202,10 @@ internal sealed class TrayApp : ApplicationContext
 
     private void Reload()
     {
-        Log("config file changed, reloading");
+        _log.Info("config file changed, reloading");
         if (LoadConfig(createIfEmpty: false) is not { } cfg) return;
         Config = cfg;
+        ApplyConfiguredLogLevel(Config);
         if (_overlays.Count > 0) SetEditMode(false);
         _supervisor.Apply(Config);
         _manager?.Fill();
@@ -154,18 +223,33 @@ internal sealed class TrayApp : ApplicationContext
 
     public void AddWidget(IWin32Window? owner)
     {
-        double scale = GetDpiForSystem() / 96.0;
-        var wa = Screen.PrimaryScreen!.WorkingArea;
-        int offset = (int)(32 * scale) * Config.Widgets.Count;
-        var def = new WidgetDefinition { Name = "", Width = (int)(420 * scale), Height = (int)(560 * scale), Zoom = 1.0 };
-        using var dlg = new WidgetEditorDialog(def, isNew: true);
+        var monitors = MonitorLayout.QueryAll();
+        var active = owner is not null && GetWindowRect(owner.Handle, out var ownerRect)
+            ? MonitorLayout.FromRect(ownerRect, monitors)
+            : MonitorLayout.FromPoint(new POINT(Cursor.Position.X, Cursor.Position.Y), monitors);
+        double scale = active.Scale;
+        var def = new WidgetDefinition
+        {
+            Name = "",
+            Width = (int)Math.Round(420 * scale),
+            Height = (int)Math.Round(560 * scale),
+            Zoom = 1.0,
+            Monitor = active.DeviceName,
+            MonitorDpi = active.Dpi,
+        };
+        using var dlg = new WidgetEditorDialog(def, isNew: true, monitors, active.DeviceName);
         if (dlg.ShowDialog(owner) != DialogResult.OK) return;
         var w = dlg.Result;
-        w.X = Math.Max(wa.Left, wa.Right - w.Width - (int)(24 * scale) - offset);
-        w.Y = Math.Min(wa.Bottom - w.Height, wa.Top + (int)(24 * scale) + offset);
-        w.Monitor = Screen.PrimaryScreen.DeviceName;
+        var mon = dlg.SelectedMonitor;
+        var wa = mon.WorkingArea;
+        int offset = (int)Math.Round(32 * mon.Scale) * Config.Widgets.Count;
+        int margin = (int)Math.Round(24 * mon.Scale);
+        w.X = Math.Max(wa.Left, wa.Right - w.Width - margin - offset);
+        w.Y = Math.Min(Math.Max(wa.Top, wa.Bottom - w.Height), wa.Top + margin + offset);
+        w.Monitor = mon.DeviceName;
+        w.MonitorDpi = mon.Dpi;
         Config.Widgets.Add(w);
-        Log($"added widget {w.Id} {w.Url}");
+        Log($"added widget {w.Id} {w.Url} on {mon.DeviceName} ({mon.Dpi} dpi)");
         Commit();
         if (Math.Abs(w.Zoom - 1.0) > 0.001) _pendingZoom.Add(w.Id);
     }
@@ -242,10 +326,13 @@ internal sealed class TrayApp : ApplicationContext
             foreach (var def in running)
             {
                 string id = def.Id;
+                var target = _supervisor.Get(id)!.EffectiveTargetRect;
+                var initial = new Rectangle(target.Left, target.Top, target.Width, target.Height);
                 var overlay = new EditOverlay(def,
                     preview: r => Preview(id, r),
                     commit: r => CommitGeometry(id, r),
-                    done: () => SetEditMode(false));
+                    done: () => SetEditMode(false),
+                    initialBounds: initial);
                 _overlays.Add(overlay);
                 overlay.Show();
             }
@@ -273,10 +360,21 @@ internal sealed class TrayApp : ApplicationContext
         var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
         if (def is null) return;
         (def.X, def.Y, def.Width, def.Height) = (r.X, r.Y, r.Width, r.Height);
-        def.Monitor = Screen.FromRectangle(r).DeviceName;
-        Log($"widget {id} moved to {r}");
+        var mon = MonitorLayout.FromRect(new RECT { Left = r.Left, Top = r.Top, Right = r.Right, Bottom = r.Bottom }, MonitorLayout.QueryAll());
+        def.Monitor = mon.DeviceName;
+        def.MonitorDpi = mon.Dpi;
+        Log($"widget {id} moved to {r} on {mon.DeviceName} ({mon.Dpi} dpi)");
         Save(Config);
         _supervisor.Get(id)?.Update(def);
+    }
+
+    private void HandleDisplayChanged()
+    {
+        if (InEditMode) SetEditMode(false);
+        var monitors = MonitorLayout.QueryAll();
+        Log($"display settings changed: {monitors.Count} monitor(s) connected");
+        foreach (var w in Config.Widgets) MonitorLayout.StampBaselineIfMissing(w, monitors);
+        _supervisor.OnDisplayChanged(monitors);
     }
 
     // ---------- tray menu ----------
@@ -340,6 +438,8 @@ internal sealed class TrayApp : ApplicationContext
         SetEditMode(false);
         _tick.Stop();
         _clipTick.Stop();
+        _displayDebounce.Stop();
+        SystemEvents.DisplaySettingsChanged -= _onDisplayChanged;
         _watcher.EnableRaisingEvents = false;
         _supervisor.Shutdown(Config.CloseWidgetsOnExit);
         _manager?.Close();
@@ -351,9 +451,11 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (disposing)
         {
+            SystemEvents.DisplaySettingsChanged -= _onDisplayChanged;
             _tick.Dispose();
             _clipTick.Dispose();
             _reloadDebounce.Dispose();
+            _displayDebounce.Dispose();
             _watcher.Dispose();
             _supervisor.Dispose();
             _tray.Dispose();

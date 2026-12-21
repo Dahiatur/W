@@ -10,6 +10,16 @@ public sealed class EdgeLauncher : IBrowserLauncher
 
     public string? ExecutablePath { get; } = FindEdge();
 
+    public string? Version { get; } = ReadVersion();
+
+    private static string? ReadVersion()
+    {
+        var path = FindEdge();
+        if (path is null || !File.Exists(path)) return null;
+        try { return FileVersionInfo.GetVersionInfo(path).ProductVersion; }
+        catch { return null; }
+    }
+
     public IReadOnlyCollection<string> ProcessNames { get; } = new[] { "msedge" };
 
     public string BuildArguments(AppWindowRequest r)

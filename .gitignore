@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # spike output
 spike-out/
+
+# installer output
+dist/

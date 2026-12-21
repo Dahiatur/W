@@ -1,4 +1,5 @@
 using EdgeWidgets.Core.Config;
+using EdgeWidgets.Core.Diagnostics;
 using EdgeWidgets.Core.Launching;
 using EdgeWidgets.Core.Layering;
 using EdgeWidgets.Core.Windows;
@@ -16,22 +17,33 @@ public sealed class WidgetSupervisor : IDisposable
     private readonly IBrowserLauncher _launcher;
     private readonly WindowFinder _finder;
     private readonly DesktopLayer _layer;
-    private readonly Action<string> _log;
+    private readonly Action<LogLevel, string> _log;
     private readonly Dictionary<string, WidgetHost> _hosts = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly string _scope;
+    private IReadOnlyList<MonitorSnapshot> _monitors;
 
     /// <param name="scope">Identifies this manager's config (see <see cref="ConfigStore.Scope"/>).</param>
     public WidgetSupervisor(IBrowserLauncher launcher, string scope, Action<string> log)
+        : this(launcher, scope, (_, m) => log(m)) { }
+
+    public WidgetSupervisor(IBrowserLauncher launcher, string scope, Action<LogLevel, string> log)
     {
         _launcher = launcher;
         _scope = scope;
         _log = log;
         _finder = new WindowFinder(launcher.ProcessNames);
-        _layer = new DesktopLayer { Log = log };
+        _layer = new DesktopLayer { LogEx = log };
+        _monitors = MonitorLayout.QueryAll();
     }
 
     public IReadOnlyCollection<WidgetHost> Hosts => _hosts.Values;
+
+    public void OnDisplayChanged(IReadOnlyList<MonitorSnapshot> monitors)
+    {
+        _monitors = monitors;
+        foreach (var h in _hosts.Values) h.OnDisplayChanged(monitors);
+    }
 
     public WidgetHost? Get(string id) => _hosts.TryGetValue(id, out var h) ? h : null;
 
@@ -47,7 +59,7 @@ public sealed class WidgetSupervisor : IDisposable
         foreach (var id in _hosts.Keys.ToList())
         {
             if (wanted.ContainsKey(id)) continue;
-            _log($"widget {id} removed or disabled");
+            _log(LogLevel.Info, $"widget {id} removed or disabled");
             _hosts[id].Close();
             _hosts.Remove(id);
         }
@@ -62,10 +74,10 @@ public sealed class WidgetSupervisor : IDisposable
         {
             if (_hosts.TryGetValue(def.Id, out var host))
             {
-                host.Update(def);
+                host.Update(def, _monitors);
                 continue;
             }
-            host = new WidgetHost(def, _scope, _launcher, _finder, _layer, _log);
+            host = new WidgetHost(def, _scope, _launcher, _finder, _layer, _log, _monitors);
             _hosts[def.Id] = host;
             if (tagged.TryGetValue(def.Id, out var hwnd)) host.Adopt(hwnd);
             else host.RequestStart();
@@ -75,7 +87,7 @@ public sealed class WidgetSupervisor : IDisposable
         foreach (var (id, hwnd) in tagged)
         {
             if (_hosts.ContainsKey(id)) continue;
-            _log($"closing leftover window 0x{hwnd:X} of removed widget {id}");
+            _log(LogLevel.Info, $"closing leftover window 0x{hwnd:X} of removed widget {id}");
             WidgetMarker.Unmark(hwnd);
             Native.NativeMethods.PostMessage(hwnd, Native.NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
         }
@@ -96,7 +108,7 @@ public sealed class WidgetSupervisor : IDisposable
         foreach (var h in _hosts.Values.ToList())
         {
             try { h.Tick(); }
-            catch (Exception ex) { _log($"[{h.Definition.Id}] tick error: {ex}"); }
+            catch (Exception ex) { _log(LogLevel.Error, $"[{h.Definition.Id}] tick error: {ex}"); }
         }
     }
 

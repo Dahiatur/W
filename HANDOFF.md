@@ -1,7 +1,6 @@
 # EdgeWidgets handoff
 
-Status on 2026-12-21: **M1, M2 and M3 are done and pushed** (`main` on https://github.com/Dahiatur/W).
-**M4 is next.** The owner wants work to **stop for their review after each milestone**.
+Status on 2026-12-21: **M1, M2, M3 and M4 are implemented** (M4 ready for owner review before pushing to `main` on https://github.com/Dahiatur/W).
 
 ## Goal
 
@@ -23,24 +22,23 @@ Out of scope for now: cross-platform, cloud sync, marketplace, other browsers (t
 | M1 | Feasibility spike: launch, find, strip, layering strategies | Done. See [FINDINGS.md](FINDINGS.md) |
 | M2 | Config model and persistence, multiple widgets, launch on start, supervisor/re-style, save and restore layout | Done |
 | M3 | Tray menu, settings window, edit/lock overlay, add-widget dialog with profile picker, autostart, zoom, opacity | Done |
-| M4 | Polish: rounded corners, per-monitor DPI and multi-monitor layouts, presets, logging, installer | **Next** |
+| M4 | Polish: per-monitor DPI and multi-monitor layouts, presets, logging/crash handlers, Inno Setup installer | Done (pending 2-monitor live check & owner review) |
 
-### M4 to do
+### M4 status & remaining physical 2-monitor checks
 
-- **Multi-monitor and mixed DPI.** Never tested (dev machine has one 1920x1200 screen at 125%).
-  Check widgets on a second monitor, moving between monitors in edit mode, monitors being
-  unplugged (widget off-screen: move it back onto a visible screen), DPI change of a monitor.
-  `WidgetDefinition.Monitor` is stored but not used yet.
-- **Logging.** A basic file log exists (`%APPDATA%\EdgeWidgets\logs\edgewidgets.log`, one 1 MB
-  rollover). Consider levels, an unhandled-exception handler that logs and keeps the manager alive,
-  and Edge version in the log header.
-- **Installer.** MSIX or Inno Setup; publish self-contained or require the .NET 8 desktop runtime.
-  Autostart currently writes the exe path to `HKCU\...\Run`, so an install location must be stable.
-- **Presets.** Calendar (day, schedule), Tasks, Keep, Gmail exist in `WidgetPreset.All`. Possibly
-  more, plus better default sizes/zoom.
-- **Optional:** `refreshMinutes` (stored, not implemented; posted keystrokes don't reach Chromium,
-  `SendInput` needs focus), compact CSS or mobile layouts, shadow.
-- Known nits: the 1b "icons host" layering and the M1 spike harness can stay as they are.
+Implemented in M4:
+- **Multi-monitor & mixed DPI:** `MonitorLayout` (`EnumDisplayMonitors` + `GetDpiForMonitor`) resolves placements, scales size on DPI changes while keeping top-left anchored, rescues off-screen/disconnected-monitor widgets onto the primary screen without overwriting saved coordinates, re-measures `Chrome_RenderWidgetHostHWND` insets on DPI changes, handles `OnDpiChanged` in `EditOverlay`, adds a Monitor picker to `WidgetEditorDialog`, and listens to `SystemEvents.DisplaySettingsChanged`.
+- **Logging & crash resilience:** `FileLog` supports `Debug`/`Info`/`Warn`/`Error` (`"logLevel"` in `config.json` and `--log-level`), logs a startup banner with Edge version, OS/.NET, and monitor DPIs, and `Program.cs`/`TrayApp.cs` catch `ThreadException`, `UnobservedTaskException`, and `UnhandledException` without killing the manager.
+- **Installer:** Inno Setup 6 (`installer/EdgeWidgets.iss`, `installer/build-installer.ps1`) installs per-user to `%LOCALAPPDATA%\Programs\EdgeWidgets` so `HKCU\...\Run` autostart stays stable. Supports framework-dependent (default) and `-SelfContained`.
+- **Presets:** 12 presets in `WidgetPreset.All` (Calendar day/schedule/week/month, Tasks, Keep, Gmail, Outlook Mail/Calendar, Microsoft To Do, Todoist, YouTube Music).
+
+Needs a real second monitor (ideally at a different DPI than 125%) to verify live:
+1. Dragging `EditOverlay` across a mixed-DPI seam and confirming `WidgetHost` re-measures insets cleanly.
+2. Hot-unplugging and hot-replugging the second monitor while widgets are running.
+3. `DesktopLayer` z-order (`Win+D`, focus changes) with widgets on Screen 2.
+4. `ZoomController` focusing/zooming a widget on Screen 2 from Settings on Screen 1.
+5. Leaving a widget straddling two mixed-DPI monitors.
+- **Optional (deferred):** `refreshMinutes`, compact CSS or mobile layouts, shadow.
 
 ## Key findings (read before changing window code)
 

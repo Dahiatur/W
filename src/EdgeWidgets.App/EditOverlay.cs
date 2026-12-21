@@ -21,7 +21,7 @@ internal sealed class EditOverlay : Form
 
     public string WidgetId { get; }
 
-    public EditOverlay(WidgetDefinition def, Action<Rectangle> preview, Action<Rectangle> commit, Action done)
+    public EditOverlay(WidgetDefinition def, Action<Rectangle> preview, Action<Rectangle> commit, Action done, Rectangle? initialBounds = null)
     {
         WidgetId = def.Id;
         _name = def.Name;
@@ -34,7 +34,7 @@ internal sealed class EditOverlay : Form
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
-        Bounds = new Rectangle(def.X, def.Y, def.Width, def.Height);
+        Bounds = initialBounds ?? new Rectangle(def.X, def.Y, def.Width, def.Height);
         MinimumSize = new Size(120, 120);
         BackColor = Color.FromArgb(0, 90, 170);
         Opacity = 0.45;
@@ -63,6 +63,14 @@ internal sealed class EditOverlay : Form
         _doneButton.Location = new Point(ClientSize.Width - _doneButton.Width - Edge - 4, Edge + 4);
 
     protected override bool ShowWithoutActivation => false;
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        Bounds = e.SuggestedRectangle;
+        PlaceButton();
+        Invalidate();
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {

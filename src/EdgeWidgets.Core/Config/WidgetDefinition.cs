@@ -32,8 +32,11 @@ public sealed class WidgetDefinition
     /// <summary>Corner radius in logical pixels (scaled by DPI). 0 = square.</summary>
     public int CornerRadius { get; set; } = 12;
 
-    /// <summary>Device name of the monitor the widget was placed on (informational for now).</summary>
+    /// <summary>Device name of the monitor the widget was placed on.</summary>
     public string Monitor { get; set; } = "";
+
+    /// <summary>Effective DPI of <see cref="Monitor"/> when the widget's size was saved (0 = unknown/legacy).</summary>
+    public int MonitorDpi { get; set; }
 
     public bool Enabled { get; set; } = true;
 
@@ -68,6 +71,9 @@ public sealed class EdgeWidgetsConfig
 
     /// <summary>Close widget windows when the manager quits (otherwise they stay on screen, unmanaged).</summary>
     public bool CloseWidgetsOnExit { get; set; } = true;
+
+    /// <summary>Minimum log level: debug, info, warn, or error.</summary>
+    public string LogLevel { get; set; } = "info";
 
     public List<WidgetDefinition> Widgets { get; set; } = new();
 }
