@@ -204,6 +204,78 @@ public sealed class M3Tests
     }
 }
 
+public sealed class LayoutSnapperTests
+{
+    private static MonitorSnapshot Mon(string name, int l, int t, int r, int b, int dpi, bool primary = false) =>
+        new(name,
+            new NativeMethods.RECT { Left = l, Top = t, Right = r, Bottom = b },
+            new NativeMethods.RECT { Left = l, Top = t, Right = r, Bottom = b - 48 },
+            dpi,
+            primary);
+
+    private static NativeMethods.RECT Rect(int x, int y, int w, int h) =>
+        new() { Left = x, Top = y, Right = x + w, Bottom = y + h };
+
+    [Fact]
+    public void Move_snaps_to_screen_margin_and_edge_within_threshold_only()
+    {
+        var mons = new[] { Mon(@"\\.\DISPLAY1", 0, 0, 1920, 1200, 120, primary: true) }; // scale 1.25 -> margin 30, threshold 15
+        var siblings = Array.Empty<NativeMethods.RECT>();
+
+        // Near margin (30, 30): raw (38, 22) snaps to (30, 30)
+        var snappedMargin = LayoutSnapper.SnapMove(Rect(38, 22, 400, 500), mons, siblings);
+        Assert.Equal((30, 30, 400, 500), (snappedMargin.Left, snappedMargin.Top, snappedMargin.Width, snappedMargin.Height));
+
+        // Near screen edge (0, 0): raw (6, 5) snaps to (0, 0)
+        var snappedEdge = LayoutSnapper.SnapMove(Rect(6, 5, 400, 500), mons, siblings);
+        Assert.Equal((0, 0, 400, 500), (snappedEdge.Left, snappedEdge.Top, snappedEdge.Width, snappedEdge.Height));
+
+        // Beyond threshold (15 px): raw (60, 60) does not snap
+        var unsnapped = LayoutSnapper.SnapMove(Rect(60, 60, 400, 500), mons, siblings);
+        Assert.Equal((60, 60, 400, 500), (unsnapped.Left, unsnapped.Top, unsnapped.Width, unsnapped.Height));
+    }
+
+    [Fact]
+    public void Move_snaps_to_sibling_alignment_and_gap_on_same_monitor()
+    {
+        var mon1 = Mon(@"\\.\DISPLAY1", 0, 0, 1920, 1200, 120, primary: true); // gap = 15, threshold = 15
+        var mon2 = Mon(@"\\.\DISPLAY2", 1920, 0, 3840, 1080, 96);
+        var mons = new[] { mon1, mon2 };
+
+        var siblingOnMon1 = Rect(100, 100, 400, 500); // Right = 500, gap -> 515
+        var siblingOnMon2 = Rect(2000, 200, 300, 300); // different monitor, must be ignored
+
+        var snapped = LayoutSnapper.SnapMove(Rect(520, 106, 350, 400), mons, new[] { siblingOnMon1, siblingOnMon2 });
+        Assert.Equal((515, 100, 350, 400), (snapped.Left, snapped.Top, snapped.Width, snapped.Height));
+
+        // Moving near mon2's sibling coordinates on mon1 should not snap to mon2's sibling
+        var noPhantom = LayoutSnapper.SnapMove(Rect(600, 205, 350, 400), mons, new[] { siblingOnMon2 });
+        Assert.Equal((600, 205), (noPhantom.Left, noPhantom.Top));
+    }
+
+    [Fact]
+    public void Resize_snaps_edges_and_respects_minimum_size()
+    {
+        var mons = new[] { Mon(@"\\.\DISPLAY1", 0, 0, 1920, 1200, 96, primary: true) }; // margin 24, gap 12, threshold 12
+        var sibling = Rect(600, 100, 400, 500); // sibling.Left = 600, gap left = 588, sibling.Bottom = 600
+
+        var resized = LayoutSnapper.SnapResize(
+            Rect(100, 100, 482, 494), // Right=582 (6 px from 588), Bottom=594 (6 px from 600)
+            LayoutSnapper.ResizeEdges.Right | LayoutSnapper.ResizeEdges.Bottom,
+            mons,
+            new[] { sibling });
+        Assert.Equal((100, 100, 588, 600), (resized.Left, resized.Top, resized.Right, resized.Bottom));
+
+        // Shrinking right edge near left edge still enforces MinSizePx = 120
+        var tiny = LayoutSnapper.SnapResize(
+            Rect(100, 100, 130, 200),
+            LayoutSnapper.ResizeEdges.Right,
+            mons,
+            new[] { Rect(120, 100, 50, 50) });
+        Assert.True(tiny.Width >= LayoutSnapper.MinSizePx);
+    }
+}
+
 public sealed class MonitorLayoutTests
 {
     private static MonitorSnapshot Mon(string name, int l, int t, int r, int b, int dpi, bool primary = false, int taskbarBottom = 48) =>
@@ -293,14 +365,20 @@ public sealed class MonitorLayoutTests
     public void Clamp_moves_visible_target_while_Expand_places_window_frame_off_screen()
     {
         var primary = Mon(@"\\.\DISPLAY1", 0, 0, 1920, 1200, 120, primary: true, taskbarBottom: 60);
-        var def = new WidgetDefinition { X = -7, Y = 0, Width = 501, Height = 625, Monitor = @"\\.\DISPLAY1", MonitorDpi = 120 };
 
-        var resolved = MonitorLayout.Resolve(def, new[] { primary });
-        Assert.Equal((0, 0, 501, 625), (resolved.Rect.Left, resolved.Rect.Top, resolved.Rect.Width, resolved.Rect.Height));
+        // Small intentional edge overhang (-7 px) is preserved; Expand still places Edge frame off-screen (-15, -36).
+        var smallOverhang = new WidgetDefinition { X = -7, Y = 0, Width = 501, Height = 625, Monitor = @"\\.\DISPLAY1", MonitorDpi = 120 };
+        var resSmall = MonitorLayout.Resolve(smallOverhang, new[] { primary });
+        Assert.Equal((-7, 0, 501, 625), (resSmall.Rect.Left, resSmall.Rect.Top, resSmall.Rect.Width, resSmall.Rect.Height));
+        var winSmall = WindowStyler.Expand(resSmall.Rect, new Insets(8, 36, 8, 7));
+        Assert.Equal((-15, -36, 517, 668), (winSmall.Left, winSmall.Top, winSmall.Width, winSmall.Height));
 
-        var windowRect = WindowStyler.Expand(resolved.Rect, new Insets(8, 36, 8, 7));
-        Assert.Equal((-8, -36, 517, 668), (windowRect.Left, windowRect.Top, windowRect.Width, windowRect.Height));
-        Assert.Equal((509, 632), (windowRect.Right, windowRect.Bottom));
+        // Large off-screen offset (-80 px) clamps the visible page target to (0, 0); Expand puts window at (-8, -36).
+        var largeOverhang = new WidgetDefinition { X = -80, Y = 0, Width = 501, Height = 625, Monitor = @"\\.\DISPLAY1", MonitorDpi = 120 };
+        var resLarge = MonitorLayout.Resolve(largeOverhang, new[] { primary });
+        Assert.Equal((0, 0, 501, 625), (resLarge.Rect.Left, resLarge.Rect.Top, resLarge.Rect.Width, resLarge.Rect.Height));
+        var winLarge = WindowStyler.Expand(resLarge.Rect, new Insets(8, 36, 8, 7));
+        Assert.Equal((-8, -36, 517, 668), (winLarge.Left, winLarge.Top, winLarge.Width, winLarge.Height));
     }
 
     [Theory]

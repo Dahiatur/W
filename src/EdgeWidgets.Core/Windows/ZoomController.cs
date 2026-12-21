@@ -37,11 +37,26 @@ public static class ZoomController
             CtrlKey(key);
         }
         Thread.Sleep(120);
-        if (previous != IntPtr.Zero && previous != hwnd) SetForegroundWindow(previous);
+        if (previous != IntPtr.Zero && previous != hwnd && IsWindow(previous)) SetForegroundWindow(previous);
         return true;
     }
 
-    private const ushort VK_CONTROL = 0x11, VK_0 = 0x30, VK_OEM_PLUS = 0xBB, VK_OEM_MINUS = 0xBD;
+    /// <summary>Reloads the page by briefly focusing the widget, sending F5, and restoring focus.</summary>
+    public static bool Reload(IntPtr hwnd)
+    {
+        IntPtr previous = GetForegroundWindow();
+        if (!SetForegroundWindow(hwnd)) return false;
+        Thread.Sleep(80);
+        if (GetForegroundWindow() != hwnd) return false;
+
+        var seq = new[] { Key(VK_F5, false), Key(VK_F5, true) };
+        SendInput((uint)seq.Length, seq, Marshal.SizeOf<INPUT>());
+        Thread.Sleep(80);
+        if (previous != IntPtr.Zero && previous != hwnd && IsWindow(previous)) SetForegroundWindow(previous);
+        return true;
+    }
+
+    private const ushort VK_CONTROL = 0x11, VK_0 = 0x30, VK_F5 = 0x74, VK_OEM_PLUS = 0xBB, VK_OEM_MINUS = 0xBD;
     private const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 0x2;
 
     [StructLayout(LayoutKind.Sequential)]

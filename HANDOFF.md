@@ -1,6 +1,6 @@
 # EdgeWidgets handoff
 
-Status on 2026-12-21: **M1, M2, M3 and M4 are implemented** (M4 ready for owner review before pushing to `main` on https://github.com/Dahiatur/W).
+Status on 2026-12-21: **M1, M2, M3 and M4 are done and pushed**; **M5 is implemented** (ready for owner review before pushing to `main` on https://github.com/Dahiatur/W).
 
 ## Goal
 
@@ -22,15 +22,19 @@ Out of scope for now: cross-platform, cloud sync, marketplace, other browsers (t
 | M1 | Feasibility spike: launch, find, strip, layering strategies | Done. See [FINDINGS.md](FINDINGS.md) |
 | M2 | Config model and persistence, multiple widgets, launch on start, supervisor/re-style, save and restore layout | Done |
 | M3 | Tray menu, settings window, edit/lock overlay, add-widget dialog with profile picker, autostart, zoom, opacity | Done |
-| M4 | Polish: per-monitor DPI and multi-monitor layouts, presets, logging/crash handlers, Inno Setup installer | Done (pending 2-monitor live check & owner review) |
+| M4 | Polish: per-monitor DPI and multi-monitor layouts, presets, logging/crash handlers, Inno Setup installer, DWM backdrop fix | Done and pushed |
+| M5 | Edit layout snapping/nudging/overhang, manual "Refresh now", clean uninstall (`--close-widgets`), Explorer restart recovery | Done (pending owner review) |
 
-### M4 status & remaining physical 2-monitor checks
+### M5 status & future ideas
 
-Implemented in M4:
-- **Multi-monitor & mixed DPI:** `MonitorLayout` (`EnumDisplayMonitors` + `GetDpiForMonitor`) resolves placements, scales size on DPI changes while keeping top-left anchored, rescues off-screen/disconnected-monitor widgets onto the primary screen without overwriting saved coordinates, re-measures `Chrome_RenderWidgetHostHWND` insets on DPI changes, handles `OnDpiChanged` in `EditOverlay`, adds a Monitor picker to `WidgetEditorDialog`, and listens to `SystemEvents.DisplaySettingsChanged`.
-- **Logging & crash resilience:** `FileLog` supports `Debug`/`Info`/`Warn`/`Error` (`"logLevel"` in `config.json` and `--log-level`), logs a startup banner with Edge version, OS/.NET, and monitor DPIs, and `Program.cs`/`TrayApp.cs` catch `ThreadException`, `UnobservedTaskException`, and `UnhandledException` without killing the manager.
-- **Installer:** Inno Setup 6 (`installer/EdgeWidgets.iss`, `installer/build-installer.ps1`) installs per-user to `%LOCALAPPDATA%\Programs\EdgeWidgets` so `HKCU\...\Run` autostart stays stable. Supports framework-dependent (default) and `-SelfContained`.
-- **Presets:** 12 presets in `WidgetPreset.All` (Calendar day/schedule/week/month, Tasks, Keep, Gmail, Outlook Mail/Calendar, Microsoft To Do, Todoist, YouTube Music).
+Implemented in M5:
+- **Edit layout snapping, keyboard nudging & small overhang:** `LayoutSnapper` snaps `EditOverlay` drag/resize to monitor working-area edges, a 24 logical-px margin, and sibling widgets on the same monitor (hold `Alt` to bypass). `EditOverlay.ProcessCmdKey` supports `Arrow` (1 px), `Shift+Arrow` (10 px), and `Ctrl+Arrow` (resize) with a live coordinates/size readout. `MonitorLayout.Resolve` preserves intentional small edge overhangs up to 32 logical px when DPI is unchanged.
+- **Manual page refresh:** Added **Refresh now** to each widget's tray submenu (`ZoomController.Reload` + `WidgetHost.Refresh`), triggered only on explicit user click (no scheduled/idle focus stealing).
+- **Resilience & clean uninstall:** `TrayApp.ShellMessageWindow` handles `TaskbarCreated` to re-register the tray icon and re-apply `DesktopLayer` after Explorer restarts, and handles `EdgeWidgets.ShutdownClose.<scope>` for `--close-widgets` (run from Inno Setup `InitializeUninstall()`).
+
+Future ideas (deferred by owner):
+- **Compact/mobile view & per-widget CSS/reload (Option B):** Edge `--app` ignores `--user-agent`/`--load-extension`/`--remote-debugging-port` when handing off to an already-running Edge process. A lightweight optional unpacked companion Edge extension (loaded once in `edge://extensions`) could inject per-site compact CSS (e.g. hiding Google Calendar/Gmail sidebars in narrow widgets), apply per-widget CSS zoom without affecting normal tabs, and reload tabs in the background without stealing focus.
+- **Optional:** drop shadow companion window, scheduled `refreshMinutes`, GitHub update check.
 
 Needs a real second monitor (ideally at a different DPI than 125%) to verify live:
 1. Dragging `EditOverlay` across a mixed-DPI seam and confirming `WidgetHost` re-measures insets cleanly.

@@ -359,6 +359,15 @@ public sealed class WidgetHost
         return ok;
     }
 
+    /// <summary>Reloads the widget page on explicit user request.</summary>
+    public bool Refresh()
+    {
+        if (State != WidgetState.Running || !IsWindow(Hwnd)) return false;
+        bool ok = ZoomController.Reload(Hwnd);
+        _log(ok ? LogLevel.Info : LogLevel.Warn, ok ? "refreshed page" : "could not focus the widget to refresh");
+        return ok;
+    }
+
     /// <summary>Closes the widget window and stops managing it.</summary>
     public void Close()
     {

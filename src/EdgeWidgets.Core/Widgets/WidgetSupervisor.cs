@@ -45,6 +45,9 @@ public sealed class WidgetSupervisor : IDisposable
         foreach (var h in _hosts.Values) h.OnDisplayChanged(monitors);
     }
 
+    /// <summary>Re-applies desktop z-order layering after Windows Explorer restarts.</summary>
+    public void OnExplorerRestarted() => _layer.ReapplyAll();
+
     public WidgetHost? Get(string id) => _hosts.TryGetValue(id, out var h) ? h : null;
 
     /// <summary>See <see cref="DesktopLayer.EditMode"/>.</summary>

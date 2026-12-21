@@ -1,5 +1,10 @@
+using System.Diagnostics;
 using EdgeWidgets.Core.Config;
 using EdgeWidgets.Core.Diagnostics;
+using EdgeWidgets.Core.Launching;
+using EdgeWidgets.Core.Native;
+using EdgeWidgets.Core.Widgets;
+using EdgeWidgets.Core.Windows;
 
 namespace EdgeWidgets.App;
 
@@ -10,12 +15,20 @@ internal static class Program
     {
         string configPath = ConfigStore.DefaultPath;
         LogLevel? cliLogLevel = null;
+        bool closeWidgets = false;
+        string? installDir = null;
+
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--config" && i + 1 < args.Length) configPath = Path.GetFullPath(args[++i]);
             else if (args[i] == "--log-level" && i + 1 < args.Length && LogLevelParser.TryParse(args[++i], out var lvl))
                 cliLogLevel = lvl;
+            else if (args[i] == "--close-widgets") closeWidgets = true;
+            else if (args[i] == "--install-dir" && i + 1 < args.Length) installDir = Path.GetFullPath(args[++i]);
         }
+
+        if (closeWidgets)
+            return CloseRunningWidgets(configPath, installDir);
 
         // One manager per config file.
         string mutexName = "EdgeWidgets.Manager." + new ConfigStore(configPath).Scope;
@@ -71,6 +84,58 @@ internal static class Program
 
         using var app = new TrayApp(configPath, showManager: args.Contains("--settings"), log: log, cliLogLevel: cliLogLevel);
         Application.Run(app);
+        return 0;
+    }
+
+    private static int CloseRunningWidgets(string configPath, string? installDir)
+    {
+        if (!string.IsNullOrWhiteSpace(installDir))
+        {
+            string normDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir)) + Path.DirectorySeparatorChar;
+            int myPid = Environment.ProcessId;
+            foreach (var p in Process.GetProcessesByName("EdgeWidgets"))
+            {
+                try
+                {
+                    if (p.Id == myPid) continue;
+                    string? path = p.MainModule?.FileName;
+                    if (path is not null && !path.StartsWith(normDir, StringComparison.OrdinalIgnoreCase))
+                        return 0; // A different installation (or dev build) is running; leave it alone.
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+        }
+
+        string scope = new ConfigStore(configPath).Scope;
+        uint msg = NativeMethods.RegisterWindowMessage("EdgeWidgets.ShutdownClose." + scope);
+        if (msg != 0)
+            NativeMethods.PostMessage(NativeMethods.HWND_BROADCAST, msg, IntPtr.Zero, IntPtr.Zero);
+
+        string mutexName = "EdgeWidgets.Manager." + scope;
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (Mutex.TryOpenExisting(mutexName, out var existing))
+            {
+                existing.Dispose();
+                Thread.Sleep(100);
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        var finder = new WindowFinder(new EdgeLauncher().ProcessNames);
+        foreach (var w in finder.Enumerate())
+        {
+            if (WidgetMarker.Read(w.Handle, scope) is not null)
+            {
+                WidgetMarker.Unmark(w.Handle);
+                NativeMethods.PostMessage(w.Handle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            }
+        }
         return 0;
     }
 }

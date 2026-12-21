@@ -33,6 +33,8 @@ public sealed record ResolvedPlacement(RECT Rect, string Monitor, int Dpi, bool 
 /// </summary>
 public static class MonitorLayout
 {
+    public const int MaxOverhangLogicalPx = 32;
+
     /// <summary>Enumerates all active display monitors, ordered primary first then left-to-right, top-to-bottom.</summary>
     public static IReadOnlyList<MonitorSnapshot> QueryAll()
     {
@@ -166,8 +168,14 @@ public static class MonitorLayout
         int x, y;
         if (!rescued)
         {
-            x = Math.Clamp(def.X, wa.Left, Math.Max(wa.Left, wa.Right - w));
-            y = Math.Clamp(def.Y, wa.Top, Math.Max(wa.Top, wa.Bottom - h));
+            int maxOverhang = Math.Min((int)Math.Round(MaxOverhangLogicalPx * target.Scale), Math.Min(w, h) / 4);
+            bool sameDpi = Math.Abs(ratio - 1.0) < 0.001;
+            x = sameDpi && def.X >= wa.Left - maxOverhang && def.X + w <= wa.Right + maxOverhang
+                ? def.X
+                : Math.Clamp(def.X, wa.Left, Math.Max(wa.Left, wa.Right - w));
+            y = sameDpi && def.Y >= wa.Top - maxOverhang && def.Y + h <= wa.Bottom + maxOverhang
+                ? def.Y
+                : Math.Clamp(def.Y, wa.Top, Math.Max(wa.Top, wa.Bottom - h));
         }
         else
         {

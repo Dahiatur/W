@@ -1,33 +1,51 @@
+using System.Runtime.InteropServices;
 using EdgeWidgets.Core.Config;
+using EdgeWidgets.Core.Native;
+using EdgeWidgets.Core.Windows;
 
 namespace EdgeWidgets.App;
 
 /// <summary>
-/// Edit mode handle over one widget: drag inside to move, drag an edge or corner to resize.
-/// The widget follows live; the new rectangle is saved when the drag ends. Outside edit mode
-/// widgets have no handles at all, so stray clicks can't move them.
+/// Edit mode handle over one widget: drag inside to move, drag an edge or corner to resize
+/// (with magnetic snapping; hold Alt to bypass), or use arrow keys to nudge/resize.
+/// The widget follows live; the new rectangle is saved when the drag or nudge ends.
+/// Outside edit mode widgets have no handles at all, so stray clicks can't move them.
 /// </summary>
 internal sealed class EditOverlay : Form
 {
     private const int WM_NCHITTEST = 0x84;
+    private const int WM_SIZING = 0x0214;
+    private const int WM_MOVING = 0x0216;
+    private const int WM_ENTERSIZEMOVE = 0x0231;
     private const int HTCAPTION = 2, HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14,
         HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17;
 
     private readonly Action<Rectangle> _preview;
     private readonly Action<Rectangle> _commit;
     private readonly Action _done;
+    private readonly Func<IReadOnlyList<NativeMethods.RECT>>? _getSiblings;
     private readonly string _name;
     private readonly Button _doneButton;
+    private readonly System.Windows.Forms.Timer _nudgeCommitTimer;
+    private IReadOnlyList<MonitorSnapshot> _monitors = MonitorLayout.QueryAll();
+    private bool _nudgeDirty;
 
     public string WidgetId { get; }
 
-    public EditOverlay(WidgetDefinition def, Action<Rectangle> preview, Action<Rectangle> commit, Action done, Rectangle? initialBounds = null)
+    public EditOverlay(
+        WidgetDefinition def,
+        Action<Rectangle> preview,
+        Action<Rectangle> commit,
+        Action done,
+        Rectangle? initialBounds = null,
+        Func<IReadOnlyList<NativeMethods.RECT>>? getSiblings = null)
     {
         WidgetId = def.Id;
         _name = def.Name;
         _preview = preview;
         _commit = commit;
         _done = done;
+        _getSiblings = getSiblings;
 
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -35,7 +53,7 @@ internal sealed class EditOverlay : Form
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
         Bounds = initialBounds ?? new Rectangle(def.X, def.Y, def.Width, def.Height);
-        MinimumSize = new Size(120, 120);
+        MinimumSize = new Size(LayoutSnapper.MinSizePx, LayoutSnapper.MinSizePx);
         BackColor = Color.FromArgb(0, 90, 170);
         Opacity = 0.45;
         DoubleBuffered = true;
@@ -47,11 +65,13 @@ internal sealed class EditOverlay : Form
             Text = "Done", AutoSize = true, BackColor = Color.White, FlatStyle = FlatStyle.Flat,
             Font = new Font("Segoe UI", 10f, FontStyle.Bold), Cursor = Cursors.Hand,
         };
-        _doneButton.Click += (_, _) => _done();
+        _doneButton.Click += (_, _) => Finish();
         Controls.Add(_doneButton);
 
-        KeyDown += (_, e) => { if (e.KeyCode is Keys.Escape or Keys.Enter) _done(); };
-        Move += (_, _) => _preview(Bounds);
+        _nudgeCommitTimer = new System.Windows.Forms.Timer { Interval = 250 };
+        _nudgeCommitTimer.Tick += (_, _) => FlushNudge();
+
+        Move += (_, _) => { _preview(Bounds); Invalidate(); };
         Resize += (_, _) => { _preview(Bounds); PlaceButton(); Invalidate(); };
         ResizeEnd += (_, _) => _commit(Bounds); // also raised at the end of a move
         PlaceButton();
@@ -61,6 +81,20 @@ internal sealed class EditOverlay : Form
 
     private void PlaceButton() =>
         _doneButton.Location = new Point(ClientSize.Width - _doneButton.Width - Edge - 4, Edge + 4);
+
+    private void FlushNudge()
+    {
+        _nudgeCommitTimer.Stop();
+        if (!_nudgeDirty) return;
+        _nudgeDirty = false;
+        _commit(Bounds);
+    }
+
+    private void Finish()
+    {
+        FlushNudge();
+        _done();
+    }
 
     protected override bool ShowWithoutActivation => false;
 
@@ -72,6 +106,40 @@ internal sealed class EditOverlay : Form
         Invalidate();
     }
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        Keys key = keyData & Keys.KeyCode;
+        if (key is Keys.Escape or Keys.Enter)
+        {
+            Finish();
+            return true;
+        }
+        if (key is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
+        {
+            int step = (keyData & Keys.Shift) != 0 ? 10 : 1;
+            bool resize = (keyData & Keys.Control) != 0;
+            int dx = key == Keys.Left ? -1 : key == Keys.Right ? 1 : 0;
+            int dy = key == Keys.Up ? -1 : key == Keys.Down ? 1 : 0;
+            Bounds = resize
+                ? new Rectangle(Left, Top,
+                    Math.Max(LayoutSnapper.MinSizePx, Width + dx * step),
+                    Math.Max(LayoutSnapper.MinSizePx, Height + dy * step))
+                : new Rectangle(Left + dx * step, Top + dy * step, Width, Height);
+            _nudgeDirty = true;
+            _nudgeCommitTimer.Stop();
+            _nudgeCommitTimer.Start();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        FlushNudge();
+        _nudgeCommitTimer.Dispose();
+        base.OnFormClosing(e);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
@@ -80,16 +148,38 @@ internal sealed class EditOverlay : Form
         using var pen = new Pen(Color.White, b) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
         g.DrawRectangle(pen, b / 2, b / 2, ClientSize.Width - b, ClientSize.Height - b);
         using var big = new Font("Segoe UI", 14f, FontStyle.Bold);
-        using var small = new Font("Segoe UI", 10f);
+        using var small = new Font("Segoe UI", 9.5f);
         var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         var r = ClientRectangle;
-        g.DrawString(_name, big, Brushes.White, new RectangleF(r.X, r.Y, r.Width, r.Height - 40 * DeviceDpi / 96f), fmt);
-        g.DrawString($"Drag to move, drag edges to resize\n{Width} x {Height}", small, Brushes.White,
-            new RectangleF(r.X, r.Y + 50 * DeviceDpi / 96f, r.Width, r.Height), fmt);
+        g.DrawString(_name, big, Brushes.White, new RectangleF(r.X, r.Y, r.Width, r.Height - 44 * DeviceDpi / 96f), fmt);
+        g.DrawString($"Drag to move/resize (Alt: no snap) · Arrows to nudge\n({Left}, {Top}) · {Width} × {Height}",
+            small, Brushes.White, new RectangleF(r.X, r.Y + 46 * DeviceDpi / 96f, r.Width, r.Height), fmt);
     }
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == WM_ENTERSIZEMOVE)
+        {
+            _monitors = MonitorLayout.QueryAll();
+        }
+        else if (m.Msg == WM_MOVING && (ModifierKeys & Keys.Alt) == 0)
+        {
+            var r = Marshal.PtrToStructure<NativeMethods.RECT>(m.LParam);
+            var snapped = LayoutSnapper.SnapMove(r, _monitors, _getSiblings?.Invoke() ?? Array.Empty<NativeMethods.RECT>());
+            Marshal.StructureToPtr(snapped, m.LParam, false);
+            m.Result = new IntPtr(1);
+            return;
+        }
+        else if (m.Msg == WM_SIZING && (ModifierKeys & Keys.Alt) == 0)
+        {
+            var r = Marshal.PtrToStructure<NativeMethods.RECT>(m.LParam);
+            var edges = LayoutSnapper.FromWmsz((int)m.WParam.ToInt64());
+            var snapped = LayoutSnapper.SnapResize(r, edges, _monitors, _getSiblings?.Invoke() ?? Array.Empty<NativeMethods.RECT>());
+            Marshal.StructureToPtr(snapped, m.LParam, false);
+            m.Result = new IntPtr(1);
+            return;
+        }
+
         base.WndProc(ref m);
         if (m.Msg != WM_NCHITTEST || (int)m.Result != 1 /* HTCLIENT */) return;
 

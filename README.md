@@ -5,9 +5,12 @@ Microsoft Edge profile so you stay signed in. Each widget is an Edge app window 
 that the manager strips of its frame, clips to the page area, hides from the taskbar and Alt-Tab,
 and keeps on the desktop layer.
 
-Status: **M4 (Polish)**. Left-click the tray icon for the settings window (add, edit, remove, turn widgets
+Status: **M5 (UX & Resilience)**. Left-click the tray icon for the settings window (add, edit, remove, turn widgets
 on and off, start with Windows). **Edit layout** shows a handle over each widget: drag to move, drag
-edges to resize, then Done (or Esc). Outside edit mode widgets are locked. M1 findings: [FINDINGS.md](FINDINGS.md).
+edges to resize (with magnetic snapping to screen edges/margins and other widgets; hold `Alt` to
+bypass), or use arrow keys to nudge (`Shift+Arrow` by 10 px, `Ctrl+Arrow` to resize), then Done (or
+Esc). Each widget's tray submenu also has **Refresh now**. Outside edit mode widgets are locked.
+M1 findings: [FINDINGS.md](FINDINGS.md).
 
 ## Build and run
 
@@ -78,9 +81,11 @@ also applies to normal tabs of that site in the same profile.
 ## How it behaves
 
 - **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.
+- **Edit layout snapping & nudging.** Dragging or resizing in Edit layout snaps to monitor working-area edges, a 24 logical-px screen margin, and other widgets (aligned edges and a 12 logical-px gap); hold `Alt` to move freely. Arrow keys nudge by 1 px (`Shift+Arrow` by 10 px, `Ctrl+Arrow` to resize), and small intentional edge overhangs (up to 32 logical px) are preserved across restarts.
 - **Multi-monitor and mixed DPI.** Widgets can be placed on any monitor and dragged between monitors in Edit layout. If a widget's monitor is unplugged, it is temporarily moved onto the primary screen without overwriting its saved placement, so plugging the monitor back in restores it. If a monitor's DPI changes, the widget scales its size while keeping its top-left corner in place (clamped only if needed to stay on screen) and re-measures Edge's title-bar insets.
-- **Desktop layer.** Widgets sit under all normal windows, show over the desktop on Win+D or when
-  you click the desktop, and are restored if minimised.
+- **Desktop layer & Explorer recovery.** Widgets sit under all normal windows, show over the desktop on Win+D or when
+  you click the desktop, are restored if minimised, and re-apply their tray icon and desktop layer if Windows Explorer restarts.
+- **Clean uninstall.** Uninstalling EdgeWidgets closes any managed widget windows first (`--close-widgets`) so frameless Edge windows are not left on screen.
 - **Self-repair.** If a widget window is closed or Edge crashes, it is relaunched (after 2 s, then
   5, 15, 30 and 60 s if it keeps failing). If Edge puts its frame back, it is stripped again.
 - **Manager restart.** Widget windows are tagged with their id, so a restarted manager re-adopts

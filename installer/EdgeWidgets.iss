@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.4.0"
+  #define MyAppVersion "0.5.0"
 #endif
 #ifndef SelfContained
   #define SelfContained "0"
@@ -116,4 +116,15 @@ begin
         RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'EdgeWidgets');
     end;
   end;
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  ResultCode: Integer;
+  ExePath: String;
+begin
+  Result := True;
+  ExePath := ExpandConstant('{app}\EdgeWidgets.exe');
+  if FileExists(ExePath) then
+    Exec(ExePath, '--close-widgets --install-dir "' + ExpandConstant('{app}') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;

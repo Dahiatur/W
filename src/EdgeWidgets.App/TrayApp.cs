@@ -27,6 +27,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly System.Windows.Forms.Timer _reloadDebounce;
     private readonly System.Windows.Forms.Timer _displayDebounce;
     private readonly EventHandler _onDisplayChanged;
+    private readonly ShellMessageWindow _shellWindow;
     private readonly FileSystemWatcher _watcher;
     private readonly List<EditOverlay> _overlays = new();
     private ManagerForm? _manager;
@@ -124,6 +125,7 @@ internal sealed class TrayApp : ApplicationContext
             catch (Exception ex) { _log.Error("DisplaySettingsChanged post error", ex); }
         }, null);
         SystemEvents.DisplaySettingsChanged += _onDisplayChanged;
+        _shellWindow = new ShellMessageWindow(_store.Scope, OnExplorerRestarted, () => Quit(closeWidgetsOverride: true));
         _supervisor.Tick();
 
         if (showManager || Config.Widgets.Count == 0) ShowManager();
@@ -299,6 +301,8 @@ internal sealed class TrayApp : ApplicationContext
         Commit();
     }
 
+    public void RefreshWidget(string id) => _supervisor.Get(id)?.Refresh();
+
     public void SetAutostart(bool enabled)
     {
         if (Autostart.IsEnabled == enabled) return;
@@ -332,7 +336,11 @@ internal sealed class TrayApp : ApplicationContext
                     preview: r => Preview(id, r),
                     commit: r => CommitGeometry(id, r),
                     done: () => SetEditMode(false),
-                    initialBounds: initial);
+                    initialBounds: initial,
+                    getSiblings: () => _overlays
+                        .Where(o => o.WidgetId != id)
+                        .Select(o => new RECT { Left = o.Left, Top = o.Top, Right = o.Right, Bottom = o.Bottom })
+                        .ToList());
                 _overlays.Add(overlay);
                 overlay.Show();
             }
@@ -390,6 +398,8 @@ internal sealed class TrayApp : ApplicationContext
             var item = new ToolStripMenuItem(w.Name) { Checked = w.Enabled, ToolTipText = StatusOf(id) };
             item.DropDownItems.Add(new ToolStripMenuItem(StatusOf(id)) { Enabled = false });
             item.DropDownItems.Add(new ToolStripMenuItem("Show", null, (_, _) => SetEnabled(id, !w.Enabled)) { Checked = w.Enabled });
+            bool canRefresh = w.Enabled && _supervisor.Get(id)?.State == WidgetState.Running;
+            item.DropDownItems.Add(new ToolStripMenuItem("Refresh now", null, (_, _) => RefreshWidget(id)) { Enabled = canRefresh });
             item.DropDownItems.Add("Edit...", null, (_, _) => EditWidget(id, null));
             item.DropDownItems.Add("Remove", null, (_, _) =>
             {
@@ -432,16 +442,31 @@ internal sealed class TrayApp : ApplicationContext
         catch (Exception ex) { MessageBox.Show(ex.Message, "EdgeWidgets"); }
     }
 
-    private void Quit()
+    private void OnExplorerRestarted()
     {
-        Log($"quitting, closeWidgets={Config.CloseWidgetsOnExit}");
+        try
+        {
+            _log.Info("Windows Explorer restarted (TaskbarCreated); refreshing tray icon and desktop layer");
+            _tray.Visible = false;
+            _tray.Visible = true;
+            _supervisor.OnExplorerRestarted();
+            _displayDebounce.Stop();
+            _displayDebounce.Start();
+        }
+        catch (Exception ex) { _log.Error("Explorer restart handler error", ex); }
+    }
+
+    private void Quit(bool? closeWidgetsOverride = null)
+    {
+        bool closeWidgets = closeWidgetsOverride ?? Config.CloseWidgetsOnExit;
+        _log.Info($"quitting, closeWidgets={closeWidgets}");
         SetEditMode(false);
         _tick.Stop();
         _clipTick.Stop();
         _displayDebounce.Stop();
         SystemEvents.DisplaySettingsChanged -= _onDisplayChanged;
         _watcher.EnableRaisingEvents = false;
-        _supervisor.Shutdown(Config.CloseWidgetsOnExit);
+        _supervisor.Shutdown(closeWidgets);
         _manager?.Close();
         _tray.Visible = false;
         ExitThread();
@@ -452,6 +477,7 @@ internal sealed class TrayApp : ApplicationContext
         if (disposing)
         {
             SystemEvents.DisplaySettingsChanged -= _onDisplayChanged;
+            _shellWindow.Dispose();
             _tick.Dispose();
             _clipTick.Dispose();
             _reloadDebounce.Dispose();
@@ -463,5 +489,51 @@ internal sealed class TrayApp : ApplicationContext
             _log.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    /// <summary>
+    /// Hidden top-level toolwindow so we receive HWND_BROADCAST messages (TaskbarCreated and
+    /// EdgeWidgets.ShutdownClose.&lt;scope&gt;). Message-only windows do not receive broadcasts.
+    /// </summary>
+    private sealed class ShellMessageWindow : NativeWindow, IDisposable
+    {
+        private readonly uint _taskbarCreated;
+        private readonly uint _shutdownClose;
+        private readonly Action _onExplorerRestarted;
+        private readonly Action _onShutdownClose;
+
+        public ShellMessageWindow(string scope, Action onExplorerRestarted, Action onShutdownClose)
+        {
+            _onExplorerRestarted = onExplorerRestarted;
+            _onShutdownClose = onShutdownClose;
+            _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
+            _shutdownClose = RegisterWindowMessage("EdgeWidgets.ShutdownClose." + scope);
+            CreateHandle(new CreateParams
+            {
+                Caption = "EdgeWidgets.ShellHook",
+                Style = unchecked((int)WS_POPUP),
+                ExStyle = (int)(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
+            });
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (_taskbarCreated != 0 && (uint)m.Msg == _taskbarCreated)
+            {
+                _onExplorerRestarted();
+                return;
+            }
+            if (_shutdownClose != 0 && (uint)m.Msg == _shutdownClose)
+            {
+                _onShutdownClose();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public void Dispose()
+        {
+            if (Handle != IntPtr.Zero) DestroyHandle();
+        }
     }
 }

@@ -83,6 +83,19 @@ public sealed class DesktopLayer : IDisposable
         }
     }
 
+    /// <summary>Re-enforces the desktop layer on all managed widgets (e.g. after Explorer restarts).</summary>
+    public void ReapplyAll()
+    {
+        bool raise = _editMode || DesktopIsForeground();
+        _raised = !_editMode && raise;
+        foreach (var w in _widgets.ToArray())
+        {
+            if (!IsWindow(w)) continue;
+            if (IsIconic(w)) ShowWindow(w, SW_SHOWNOACTIVATE);
+            if (raise) Raise(w); else ToBottom(w);
+        }
+    }
+
     private void OnWinEvent(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
         if (idObject != 0) return;
