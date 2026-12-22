@@ -61,6 +61,14 @@ public static class EdgeProfiles
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
+    /// <summary>The profile folder for a first widget: the one Edge used last, if it still exists, else the first one.</summary>
+    public static string Preferred(string? localStatePath = null)
+    {
+        var profiles = Read(localStatePath);
+        string? last = LastUsed(localStatePath);
+        return (profiles.FirstOrDefault(p => p.Directory.Equals(last, StringComparison.OrdinalIgnoreCase)) ?? profiles[0]).Directory;
+    }
+
     private static int ProfileNumber(string dir) =>
         dir.StartsWith("Profile ", StringComparison.OrdinalIgnoreCase) && int.TryParse(dir[8..], out int n) ? n : int.MaxValue;
 }

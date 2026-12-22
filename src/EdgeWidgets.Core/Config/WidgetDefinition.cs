@@ -72,6 +72,18 @@ public sealed class WidgetDefinition
     public string EffectiveCss => (Css + "\n" + WidgetFocus.Css(FocusSelector, FocusBackground)).Trim();
 
     /// <summary>
+    /// The CSS to insert while the widget shows <paramref name="pageUrl"/>. The built-in compact
+    /// styles are written for one site, so a widget of such a site gets no CSS while it is on
+    /// another one, such as a sign-in page. Other widgets always get theirs: their site may redirect.
+    /// </summary>
+    public string CssFor(string? pageUrl)
+    {
+        if (WidgetPreset.ForUrl(Url) is not { Css.Length: > 0 }) return EffectiveCss;
+        if (!Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) || !Uri.TryCreate(Url, UriKind.Absolute, out var own)) return EffectiveCss;
+        return string.Equals(page.Host, own.Host, StringComparison.OrdinalIgnoreCase) ? EffectiveCss : "";
+    }
+
+    /// <summary>
     /// Extra CSS for the page, such as rules that hide a sidebar in a narrow widget. Needs the
     /// companion extension. Applies to the widget only, never to normal tabs.
     /// </summary>

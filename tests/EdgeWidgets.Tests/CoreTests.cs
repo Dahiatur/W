@@ -894,6 +894,63 @@ public sealed class ZeroThirteenTests
         Assert.True(placed[2].X + placed[2].Width <= 1000);
     }
 
+    [Theory]
+    [InlineData(1920, 1032, 1.0)]
+    [InlineData(1920, 1020, 1.25)]
+    [InlineData(1920, 1008, 1.5)]
+    [InlineData(1366, 720, 1.0)]
+    public void First_run_never_shows_overlapping_widgets(int width, int height, double scale)
+    {
+        var wa = new System.Drawing.Rectangle(0, 0, width, height);
+        for (int count = 1; count <= WidgetPreset.All.Count; count++)
+        {
+            var placed = FirstRun.Place(WidgetPreset.All.Take(count), wa, scale, "D", 96, "Default");
+            Assert.Equal(count, placed.Count);
+            Assert.True(placed[0].Enabled);
+            var shown = placed.Where(w => w.Enabled).Select(w => new System.Drawing.Rectangle(w.X, w.Y, w.Width, w.Height)).ToList();
+            Assert.All(shown, r => Assert.True(wa.Contains(r)));
+            for (int i = 0; i < shown.Count; i++)
+                for (int j = i + 1; j < shown.Count; j++)
+                    Assert.False(shown[i].IntersectsWith(shown[j]));
+        }
+    }
+
+    [Fact]
+    public void First_run_shrinks_widgets_before_hiding_any()
+    {
+        // Calendar, Tasks and Gmail on a 1080p screen at 150%.
+        var picks = new[] { WidgetPreset.All[0], WidgetPreset.All[4], WidgetPreset.All[6] };
+        var placed = FirstRun.Place(picks, new System.Drawing.Rectangle(0, 0, 1920, 1008), 1.5, "D", 144, "Default");
+        Assert.All(placed, w => Assert.True(w.Enabled));
+        Assert.True(placed[0].Width < 630);
+    }
+
+    [Theory]
+    [InlineData("Profile 2", "Profile 2")]
+    [InlineData("Profile 9", "Profile 1")] // deleted since
+    public void The_first_widget_uses_the_profile_edge_used_last(string lastUsed, string expected)
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, """{"profile":{"last_used":"LAST","info_cache":{"Profile 1":{"name":"A"},"Profile 2":{"name":"B"}}}}""".Replace("LAST", lastUsed));
+            Assert.Equal(expected, EdgeWidgets.Core.Launching.EdgeProfiles.Preferred(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void A_preset_style_stays_off_other_sites()
+    {
+        var w = WidgetPreset.All[0].ToDefinition(0, 0, 1);
+        Assert.Equal("", w.CssFor("https://accounts.google.com/v3/signin/identifier"));
+        Assert.Equal(w.EffectiveCss, w.CssFor("https://calendar.google.com/calendar/u/1/r/week"));
+        Assert.Equal(w.EffectiveCss, w.CssFor(null)); // not reported
+        // The person's own site may redirect to another address: its CSS stays.
+        var own = new WidgetDefinition { Url = "https://example.com/", Css = "nav { display: none; }" };
+        Assert.Equal(own.EffectiveCss, own.CssFor("https://www.example.com/home"));
+    }
+
     private const string Release = """
         { "tag_name": "v9.9.0", "html_url": "https://github.com/Dahiatur/W/releases/tag/v9.9.0",
           "assets": [

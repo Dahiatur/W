@@ -214,8 +214,12 @@ internal sealed class TrayApp : ApplicationContext
         _log.Info($"welcome guide: added {placed.Count} widget(s) for profile {dlg.Profile.Directory}");
         if (dlg.StartWithWindows) SetAutostart(true);
         Commit();
+        foreach (var w in placed)
+            if (w.Enabled && Math.Abs(w.Zoom - 1.0) > 0.001) _pendingZoom.Add(w.Id);
         if (dlg.SetUpExtension) ShowExtensionSetup();
-        _tray.ShowBalloonTip(6000, "EdgeWidgets", "Your widgets are opening. Right-click this icon for Settings, Edit layout and more.", ToolTipIcon.Info);
+        int hidden = placed.Count(w => !w.Enabled);
+        string note = hidden == 0 ? "" : $" {hidden} didn't fit on the screen and {(hidden == 1 ? "is" : "are")} hidden; you can show {(hidden == 1 ? "it" : "them")} in the manager.";
+        _tray.ShowBalloonTip(6000, "EdgeWidgets", "Your widgets are opening." + note + " Right-click this icon for Settings, Edit layout and more.", ToolTipIcon.Info);
     }
 
     private void Log(string m) => _log.Info(m);
@@ -677,8 +681,9 @@ internal sealed class TrayApp : ApplicationContext
             Zoom = 1.0,
             Monitor = active.DeviceName,
             MonitorDpi = active.Dpi,
-            // New widgets use the Edge profile most of the others use (the one you're signed in with).
-            EdgeProfile = Config.Widgets.GroupBy(w => w.EdgeProfile).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key ?? "Default",
+            // New widgets use the Edge profile most of the others use (the one you're signed in with);
+            // the first widget uses the profile Edge used last.
+            EdgeProfile = Config.Widgets.GroupBy(w => w.EdgeProfile).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key ?? EdgeProfiles.Preferred(),
         };
         if (url is not null)
         {
@@ -721,6 +726,14 @@ internal sealed class TrayApp : ApplicationContext
     // Zoom for a new or relaunched widget can only be set once its window exists.
     private readonly HashSet<string> _pendingZoom = new();
 
+    private readonly HashSet<string> _zoomRetry = new();
+
+    private static bool IsInFront()
+    {
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint pid);
+        return pid == (uint)Environment.ProcessId;
+    }
+
     private void ApplyPendingZoom()
     {
         foreach (var id in _pendingZoom.ToList())
@@ -732,7 +745,14 @@ internal sealed class TrayApp : ApplicationContext
             // With the extension running, wait for it to report the new tab rather than using the
             // keyboard, which would also change the zoom of normal tabs of that site.
             if (_bridge.IsConnected && host.RunningFor < TimeSpan.FromSeconds(20)) continue;
-            host.ApplyZoom();
+            // The setup guide may be about to connect the extension, and the keyboard would take the focus from it.
+            if (ExtensionSetupDialog.IsOpen) continue;
+            // Windows only lets the app in front hand over the focus. After a failed try, wait until
+            // EdgeWidgets is in front (e.g. the manager is opened) and try once more.
+            bool again = _zoomRetry.Contains(id);
+            if (again && !IsInFront()) continue;
+            if (!host.ApplyZoom() && !again) { _zoomRetry.Add(id); continue; }
+            _zoomRetry.Remove(id);
             _pendingZoom.Remove(id);
         }
     }

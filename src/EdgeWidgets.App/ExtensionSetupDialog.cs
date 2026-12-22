@@ -33,6 +33,9 @@ internal sealed class ExtensionSetupDialog : Form
 
     private const int StepIntro = 0, StepOpen = 1, StepDevMode = 2, StepLoad = 3, StepCheck = 4, StepReload = 5;
 
+    /// <summary>True while the guide is on screen.</summary>
+    public static bool IsOpen => _open is { IsDisposed: false };
+
     public static void ShowFor(CompanionBridge bridge)
     {
         if (_open is { IsDisposed: false }) { _open.Activate(); return; }

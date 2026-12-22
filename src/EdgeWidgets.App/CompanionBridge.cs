@@ -188,13 +188,17 @@ internal sealed class CompanionBridge : IDisposable
         return new WidgetWindow(id, TitleOf(hwnd), r.Left, r.Top, r.Width, r.Bottom - r.Top, dpi > 0 ? dpi / 96.0 : 1);
     }
 
+    /// <summary>The address the linked tab reported last, also while it's still loading.</summary>
+    private static string? PageUrl((BridgeConnection Conn, int TabId) link) =>
+        link.Conn.Tabs.FirstOrDefault(t => t.TabId == link.TabId)?.Url;
+
     private void ApplyAll()
     {
         foreach (var (id, link) in _map)
         {
             var def = _supervisor.Get(id)?.Definition;
             if (def is null) continue;
-            string css = def.EffectiveCss;
+            string css = def.CssFor(PageUrl(link));
             bool sent = link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, css, def.Look));
             // Logged when a widget's style changes, so a style that doesn't show can be traced.
             string key = $"{link.TabId}|{def.Zoom}|{def.Look}|{css}";
@@ -229,7 +233,7 @@ internal sealed class CompanionBridge : IDisposable
     {
         if (!_map.TryGetValue(widgetId, out var link)) return;
         var def = _supervisor.Get(widgetId)?.Definition;
-        if (def is not null) link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.EffectiveCss, def.Look));
+        if (def is not null) link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.CssFor(PageUrl(link)), def.Look));
     }
 
     /// <summary>The address the widget's tab shows now, once loaded, if the extension reported it.</summary>
