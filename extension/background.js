@@ -14,6 +14,17 @@ const failedTabs = new Set(); // widget tabs whose page failed to load (offline,
 const appliedInvert = new Map(); // tabId -> { css, dark }: the inverting style inserted, and whether the page itself is dark
 const pickRequests = new Map(); // tabId -> requestId of a running "pick part of the page"
 
+// Edge stops this service worker when it's idle and starts it again later, which empties the maps
+// above. The styles stay in the pages, so what was inserted is also kept in session storage:
+// without it a changed style was added on top of the old one instead of replacing it.
+const ready = chrome.storage.session.get("applied").then(({ applied }) => {
+  for (const [k, v] of (applied && applied.css) || []) if (!appliedCss.has(k)) appliedCss.set(k, v);
+  for (const [k, v] of (applied && applied.invert) || []) if (!appliedInvert.has(k)) appliedInvert.set(k, v);
+}).catch(() => {});
+function saveApplied() {
+  chrome.storage.session.set({ applied: { css: [...appliedCss], invert: [...appliedInvert] } }).catch(() => {});
+}
+
 // Turns a light page dark or a dark page light. The page body is inverted (the root element is
 // not: Chromium then draws nothing in window captures) and the page background, which sits
 // outside the body, is painted in the inverted colour. Pictures and video are turned back.
@@ -69,6 +80,7 @@ function reportSoon() {
 }
 
 async function onHostMessage(msg) {
+  await ready;
   try {
     switch (msg.type) {
       case "apply": await apply(msg); break;
@@ -142,10 +154,12 @@ async function apply({ tabId, zoom, css, look }) {
   const had = appliedCss.get(tabId) || "";
   if (had !== wanted) {
     if (had) {
-      try { await chrome.scripting.removeCSS({ target: { tabId }, css: had }); } catch (e) { /* page changed */ }
+      // Must name the same origin as insertCSS, or Edge finds nothing to remove and the old style stays.
+      try { await chrome.scripting.removeCSS({ target: { tabId }, css: had, origin: "USER" }); } catch (e) { /* page changed */ }
     }
     if (wanted) await chrome.scripting.insertCSS({ target: { tabId, allFrames: false }, css: wanted, origin: "USER" });
     if (wanted) appliedCss.set(tabId, wanted); else appliedCss.delete(tabId);
+    saveApplied();
   }
   await applyLook(tabId, look || "");
 }
@@ -183,9 +197,11 @@ async function applyLook(tabId, look) {
     const css = invertCss(rgb);
     await chrome.scripting.insertCSS({ target: { tabId }, css, origin: "USER" });
     appliedInvert.set(tabId, { css, dark });
+    saveApplied();
   } else {
-    try { await chrome.scripting.removeCSS({ target: { tabId }, css: had.css }); } catch (e) { }
+    try { await chrome.scripting.removeCSS({ target: { tabId }, css: had.css, origin: "USER" }); } catch (e) { }
     appliedInvert.delete(tabId);
+    saveApplied();
   }
 }
 
@@ -248,12 +264,13 @@ chrome.runtime.onMessage.addListener((m, sender) => {
 
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   // A load or reload drops inserted CSS (and per-tab zoom on navigation): report so the app re-applies.
-  if (info.status === "loading") { appliedCss.delete(tabId); appliedInvert.delete(tabId); }
+  if (info.status === "loading") { appliedCss.delete(tabId); appliedInvert.delete(tabId); saveApplied(); }
   if (info.status === "complete" || info.title !== undefined) reportSoon();
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   appliedCss.delete(tabId);
   appliedInvert.delete(tabId);
+  saveApplied();
   pickRequests.delete(tabId);
   widgetTabs.delete(tabId);
   failedTabs.delete(tabId);

@@ -194,9 +194,19 @@ internal sealed class CompanionBridge : IDisposable
         {
             var def = _supervisor.Get(id)?.Definition;
             if (def is null) continue;
-            link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.EffectiveCss, def.Look));
+            string css = def.EffectiveCss;
+            bool sent = link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, css, def.Look));
+            // Logged when a widget's style changes, so a style that doesn't show can be traced.
+            string key = $"{link.TabId}|{def.Zoom}|{def.Look}|{css}";
+            if (!_sentStyle.TryGetValue(id, out var last) || last != key || !sent)
+            {
+                _log.Info($"[{id}] {(sent ? "sent" : "could not send")} style to tab {link.TabId} ({css.Length} chars of CSS, zoom {def.Zoom:0.##}{(def.Look.Length > 0 ? ", look " + def.Look : "")})");
+                if (sent) _sentStyle[id] = key; else _sentStyle.Remove(id);
+            }
         }
     }
+
+    private readonly Dictionary<string, string> _sentStyle = new();
 
     private readonly Dictionary<string, Action<string?, string?>> _picks = new();
 

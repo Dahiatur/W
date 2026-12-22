@@ -22,22 +22,35 @@ public sealed record WidgetPreset(string Name, string Url, string TitleMatch, in
     // rather than Google's generated class names, which change often. Checked against the live
     // apps in December 2026.
     /// <summary>Calendar: hides the Google bar, the Create button and the side-panel toggle, and lets
-    /// the calendar fill the widget. Without the last three rules the calendar keeps the space of the
-    /// hidden Google bar at the bottom and a margin on the right, which shows as a dark border.</summary>
+    /// the calendar fill the widget. Without the last rules Calendar keeps the hidden Google bar's
+    /// height at the bottom, a 16 px strip on the right and its rounded card corners, all of which
+    /// show as a dark border. Google wraps the page in its own elements, so the wrappers are matched
+    /// by what they contain rather than by tag.</summary>
     public const string CalendarCss =
         "header[role=\"banner\"] { display: none !important; }\n" +
         "[aria-label=\"Create\"], [aria-label=\"Show side panel\"], [aria-label=\"Hide side panel\"] { display: none !important; }\n" +
-        "div:has(> div > [role=\"main\"]) { height: 100% !important; padding: 0 !important; }\n" +
-        "div:has(> [role=\"main\"]) { flex: 1 1 auto !important; width: auto !important; max-width: none !important; height: 100% !important; margin: 0 !important; padding: 0 !important; }\n" +
-        "[role=\"main\"] { height: 100% !important; margin: 0 !important; }\n";
+        "*:has(> * > :is([role=\"main\"], main)), *:has(> :is([role=\"main\"], main)) { width: auto !important; max-width: none !important; height: 100% !important; margin: 0 !important; padding: 0 !important; border-radius: 0 !important; }\n" +
+        ":is([role=\"main\"], main) { position: fixed !important; inset: 0 !important; width: auto !important; height: auto !important; max-width: none !important; max-height: none !important; margin: 0 !important; border-radius: 0 !important; }\n";
 
     /// <summary>Compact styles from earlier versions, and what replaces them. A widget still using an
     /// old style unchanged gets the new one when the config is loaded; edited styles are left alone.</summary>
     private static readonly (string Old, string New)[] Retired =
     {
+        // Calendar before 0.17: no fill rules.
         ("header[role=\"banner\"] { display: none !important; }\n" +
          "[aria-label=\"Create\"], [aria-label=\"Show side panel\"], [aria-label=\"Hide side panel\"] { display: none !important; }\n",
          CalendarCss),
+        // Gmail before 0.17: the message list was cut short at the bottom.
+        ("header[role=\"banner\"], div[role=\"navigation\"] { display: none !important; }\n" +
+         "div[role=\"main\"] { width: 100vw !important; max-width: 100vw !important; height: 100vh !important; }\n" +
+         "div[role=\"main\"] table { width: 100% !important; min-width: 0 !important; table-layout: fixed !important; }\n" +
+         "div[role=\"main\"] table colgroup { display: none !important; }\n" +
+         "tr.zA { display: grid !important; width: 100% !important; box-sizing: border-box !important; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: \"from date\" \"subj subj\"; height: auto !important; padding: 6px 12px !important; }\n" +
+         "tr.zA > td { display: none !important; }\n" +
+         "tr.zA > td.yX { display: block !important; grid-area: from; width: auto !important; max-width: none !important; padding: 0 !important; overflow: hidden !important; }\n" +
+         "tr.zA > td.a4W { display: block !important; grid-area: subj; width: auto !important; padding: 0 !important; overflow: hidden !important; white-space: nowrap !important; text-overflow: ellipsis !important; }\n" +
+         "tr.zA > td.xW { display: block !important; grid-area: date; width: auto !important; padding: 0 0 0 8px !important; }\n",
+         GmailCss),
     };
 
     /// <summary>The current version of a built-in compact style, or the CSS unchanged.</summary>
@@ -66,7 +79,7 @@ public sealed record WidgetPreset(string Name, string Url, string TitleMatch, in
     /// (zA, yX, a4W, xW) have been stable for years; the rest uses landmarks.</summary>
     public const string GmailCss =
         "header[role=\"banner\"], div[role=\"navigation\"] { display: none !important; }\n" +
-        "div[role=\"main\"] { width: 100vw !important; max-width: 100vw !important; height: 100vh !important; }\n" +
+        "div[role=\"main\"] { position: fixed !important; inset: 0 !important; width: auto !important; max-width: none !important; height: auto !important; margin: 0 !important; border-radius: 0 !important; }\n" +
         "div[role=\"main\"] table { width: 100% !important; min-width: 0 !important; table-layout: fixed !important; }\n" +
         "div[role=\"main\"] table colgroup { display: none !important; }\n" +
         "tr.zA { display: grid !important; width: 100% !important; box-sizing: border-box !important; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: \"from date\" \"subj subj\"; height: auto !important; padding: 6px 12px !important; }\n" +

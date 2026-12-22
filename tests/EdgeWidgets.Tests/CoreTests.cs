@@ -1194,6 +1194,11 @@ public sealed class CalendarFillTests
         string edited = OldCalendarCss + "body { font-size: 12px; }\n";
         Assert.Equal(edited, WidgetPreset.UpgradeCss(edited));
         Assert.Equal(WidgetPreset.GmailCss, WidgetPreset.UpgradeCss(WidgetPreset.GmailCss));
+        string oldGmail = WidgetPreset.GmailCss.Replace(
+            "div[role=\"main\"] { position: fixed !important; inset: 0 !important; width: auto !important; max-width: none !important; height: auto !important; margin: 0 !important; border-radius: 0 !important; }",
+            "div[role=\"main\"] { width: 100vw !important; max-width: 100vw !important; height: 100vh !important; }");
+        Assert.NotEqual(oldGmail, WidgetPreset.GmailCss);
+        Assert.Equal(WidgetPreset.GmailCss, WidgetPreset.UpgradeCss(oldGmail));
         Assert.Equal("", WidgetPreset.UpgradeCss(null));
         Assert.Equal(WidgetPreset.CalendarCss, WidgetPreset.UpgradeCss(WidgetPreset.CalendarCss));
     }
