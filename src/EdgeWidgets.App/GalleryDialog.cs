@@ -122,6 +122,8 @@ internal sealed class GalleryDialog : Form
         var p = t.Preset;
         _detail.Text = p is null
             ? "Any web page can be a widget. You'll type its address next."
+            : BuiltinWidgets.Kind(p.Url) is string kind
+            ? BuiltinWidgets.Kinds.First(k => k.Kind == kind).About + " Works offline, no extension needed."
             : $"{p.Name}: {p.Width} x {p.Height}, zoom {p.Zoom:P0}" + (p.Css.Length > 0 ? ". Includes a compact style (needs the extension)." : ".");
     }
 

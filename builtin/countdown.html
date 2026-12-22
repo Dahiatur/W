@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Countdown · EdgeWidgets</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { display: flex; flex-direction: column; padding: 6% 8%; }
+  .titlebox { flex: 1; min-height: 0; display: flex; align-items: flex-end; justify-content: center; }
+  .bigbox { flex: 2.2; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .whenbox { flex: 0.8; min-height: 0; display: flex; align-items: flex-start; justify-content: center; }
+  #title { font-weight: 600; white-space: nowrap; }
+  #big { font-weight: 700; white-space: nowrap; line-height: 1; font-variant-numeric: tabular-nums; color: var(--accent); }
+  #when { color: var(--muted); white-space: nowrap; }
+  form { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; overflow: auto; }
+  form label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+  form .row { display: flex; gap: 8px; }
+  form .row > * { flex: 1; }
+  form .buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+</style>
+</head>
+<body>
+  <div class="titlebox"><div id="title"></div></div>
+  <div class="bigbox"><div id="big"></div></div>
+  <div class="whenbox"><div id="when"></div></div>
+  <div class="tools"><button id="edit">Change</button></div>
+  <form id="form" class="hidden">
+    <label>What's happening<input id="f-title" maxlength="60" placeholder="e.g. Exams start" required></label>
+    <div class="row">
+      <label>Date<input id="f-date" type="date" required></label>
+      <label>Time<input id="f-time" type="time" value="09:00"></label>
+    </div>
+    <div class="buttons"><button type="button" id="cancel">Cancel</button><button type="submit">Save</button></div>
+  </form>
+<script src="common.js"></script>
+<script>
+  "use strict";
+  const $ = (i) => document.getElementById(i);
+  let data = EW.get("countdown", null); // { title, at: ISO local "2027-01-15T09:00" }
+  let lastKey = "";
+
+  function parts(ms) {
+    const s = Math.floor(Math.abs(ms) / 1000);
+    return { d: Math.floor(s / 86400), h: Math.floor(s / 3600) % 24, m: Math.floor(s / 60) % 60 };
+  }
+  function render() {
+    if (!data) { showForm(); return; }
+    const at = new Date(data.at), now = new Date(), ms = at - now;
+    const p = parts(ms);
+    let big;
+    const sameDay = at.toDateString() === now.toDateString();
+    if (ms <= 0 && sameDay) big = "Today!";
+    else if (ms <= 0) big = p.d === 0 ? "Earlier today" : `${p.d} day${p.d === 1 ? "" : "s"} ago`;
+    else if (p.d >= 1) big = `${p.d} day${p.d === 1 ? "" : "s"}` + (p.d < 10 ? ` ${p.h} h` : "");
+    else big = `${p.h} h ${String(p.m).padStart(2, "0")} min`;
+    const when = at.toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" }) +
+                 ", " + at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const key = data.title + big + when + innerWidth + "x" + innerHeight;
+    if (key === lastKey) return;
+    lastKey = key;
+    $("title").textContent = data.title; $("big").textContent = big; $("when").textContent = when;
+    EW.fit($("title"), 48); EW.fit($("big"), 300); EW.fit($("when"), 28);
+  }
+  function showForm() {
+    $("form").classList.remove("hidden");
+    $("cancel").classList.toggle("hidden", !data);
+    if (data) {
+      $("f-title").value = data.title;
+      $("f-date").value = data.at.slice(0, 10);
+      $("f-time").value = data.at.slice(11, 16);
+    }
+    $("f-title").focus();
+  }
+  $("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    data = { title: $("f-title").value.trim() || "Countdown", at: `${$("f-date").value}T${$("f-time").value || "00:00"}` };
+    EW.set("countdown", data);
+    $("form").classList.add("hidden");
+    lastKey = ""; render();
+  });
+  $("cancel").onclick = () => $("form").classList.add("hidden");
+  $("edit").onclick = showForm;
+  addEventListener("resize", () => { lastKey = ""; render(); });
+  render();
+  setInterval(render, 15000);
+</script>
+</body>
+</html>

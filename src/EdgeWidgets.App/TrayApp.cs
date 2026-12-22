@@ -25,6 +25,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ContextMenuStrip _menu = new();
     private readonly System.Windows.Forms.Timer _tick;
     private readonly System.Windows.Forms.Timer _clipTick;
+    private readonly System.Windows.Forms.Timer _scheduleTick;
     private readonly System.Windows.Forms.Timer _reloadDebounce;
     private readonly System.Windows.Forms.Timer _displayDebounce;
     private readonly EventHandler _onDisplayChanged;
@@ -115,6 +116,16 @@ internal sealed class TrayApp : ApplicationContext
             catch (Exception ex) { _log.Error("EnsureClips error", ex); }
         };
         _clipTick.Start();
+        // Quiet hours and automatic layouts (W5, W6): checked twice a minute.
+        _scheduleTick = new System.Windows.Forms.Timer { Interval = 30_000 };
+        _scheduleTick.Tick += (_, _) =>
+        {
+            try { CheckSchedules(); }
+            catch (Exception ex) { _log.Error("schedule check error", ex); }
+        };
+        _scheduleTick.Start();
+        try { CheckSchedules(); }
+        catch (Exception ex) { _log.Error("schedule check error", ex); }
         _displayDebounce = new System.Windows.Forms.Timer { Interval = 300 };
         _displayDebounce.Tick += (_, _) =>
         {
@@ -613,6 +624,7 @@ internal sealed class TrayApp : ApplicationContext
         if (_overlays.Count > 0) SetEditMode(false);
         _supervisor.Apply(Config);
         ApplyStacks();
+        CheckSchedules();
         _bridge.Rematch();
         _manager?.Fill();
     }
@@ -626,6 +638,7 @@ internal sealed class TrayApp : ApplicationContext
         if (!def.Enabled) return "off";
         string status = _supervisor.Get(id)?.Status ?? "starting";
         if (_bridge.HasFailed(id)) return "page failed to load; retrying when online";
+        if (_quietNow && _supervisor.Get(id) is not null) return "hidden by quiet mode";
         if (_supervisor.Get(id)?.Parked == true) return $"in {def.Stack}, behind another widget";
         return _bridge.IsLinked(id) ? status + " (extension)" : status;
     }
@@ -829,7 +842,7 @@ internal sealed class TrayApp : ApplicationContext
         var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
         if (def is null) return;
         _homes.Reset(id);
-        if (_bridge.TryNavigate(id, def.Url)) return;
+        if (_bridge.TryNavigate(id, BuiltinWidgets.Resolve(def.Url, def.Id))) return;
         var host = _supervisor.Get(id);
         if (host is null || host.State != WidgetState.Running) return;
         Log($"widget {id}: back to its page by restarting it (extension not linked)");
@@ -845,7 +858,7 @@ internal sealed class TrayApp : ApplicationContext
         IntPtr fgRoot = fg == IntPtr.Zero ? IntPtr.Zero : GetAncestor(fg, GA_ROOT);
         foreach (var w in Config.Widgets)
         {
-            if (!w.Enabled || w.HomeAfterMinutes <= 0) continue;
+            if (!w.Enabled || w.HomeAfterMinutes <= 0 || BuiltinWidgets.IsBuiltin(w.Url)) continue;
             var host = _supervisor.Get(w.Id);
             if (host is null || host.State != WidgetState.Running) continue;
             if (host.Hwnd == fgRoot) { _homes.MarkUsed(w.Id, now); continue; } // in use right now
@@ -863,7 +876,78 @@ internal sealed class TrayApp : ApplicationContext
     private void ApplyStacks()
     {
         var parked = WidgetStacks.Parked(Config);
-        foreach (var h in _supervisor.Hosts) h.Parked = parked.Contains(h.Definition.Id);
+        // Quiet mode parks every widget off screen, like a stacked widget that isn't showing.
+        foreach (var h in _supervisor.Hosts) h.Parked = _quietNow || parked.Contains(h.Definition.Id);
+    }
+
+    // ---------- quiet mode (W6) and automatic layouts (W5) ----------
+
+    private bool _quietNow;
+    private bool _quietShowAnyway; // turned off by hand during quiet hours: show until the hours end
+    private string? _lastAutoLayout; // the layout the rules picked last time (null: not checked yet)
+
+    /// <summary>True while every widget is hidden by quiet mode.</summary>
+    public bool IsQuiet => _quietNow;
+
+    /// <summary>Switches quiet mode on or off by hand.</summary>
+    public void SetQuiet(bool on)
+    {
+        Config.Quiet = on;
+        _quietShowAnyway = !on && QuietMode.InQuietHours(Config, DateTime.Now);
+        Save(Config);
+        CheckSchedules();
+        _manager?.Fill();
+    }
+
+    public void SetQuietHours(string from, string to, string days)
+    {
+        (Config.QuietFrom, Config.QuietTo, Config.QuietDays) = (from, to, days);
+        _quietShowAnyway = false;
+        Log(from.Length > 0 || to.Length > 0 ? $"quiet hours set: {from}-{to} {days}".TrimEnd() : "quiet hours off");
+        Save(Config);
+        CheckSchedules();
+        _manager?.Fill();
+    }
+
+    /// <summary>Sets when a layout is used automatically. Empty values and 0 monitors: never.</summary>
+    public void SetLayoutRule(SavedLayout layout, string from, string to, string days, int monitors)
+    {
+        (layout.AutoFrom, layout.AutoTo, layout.AutoDays, layout.AutoMonitors) = (from, to, days, monitors);
+        Log(LayoutRules.HasRule(layout) ? $"layout \"{layout.Name}\" used automatically: {LayoutRules.Describe(layout)}" : $"layout \"{layout.Name}\": no automatic rule");
+        Save(Config);
+        _lastAutoLayout = null; // re-check now, so a rule that fits takes effect right away
+        CheckSchedules();
+        _manager?.Fill();
+    }
+
+    /// <summary>
+    /// Applies quiet hours and layout rules. A layout rule switches the layout only when what
+    /// the rules pick changes (a new time window starts, a monitor is plugged in), so a layout
+    /// chosen by hand stays until then.
+    /// </summary>
+    private void CheckSchedules()
+    {
+        var now = DateTime.Now;
+        bool hours = QuietMode.InQuietHours(Config, now);
+        if (!hours) _quietShowAnyway = false;
+        bool quiet = Config.Quiet || (hours && !_quietShowAnyway);
+        if (quiet != _quietNow)
+        {
+            _quietNow = quiet;
+            Log(quiet ? (Config.Quiet ? "quiet mode on: widgets hidden" : "quiet hours: widgets hidden") : "quiet mode off: widgets shown");
+            ApplyStacks();
+            _manager?.Fill();
+        }
+
+        if (InEditMode) return;
+        var pick = LayoutRules.Choose(Config, now, MonitorLayout.QueryAll().Count);
+        string key = pick?.Name ?? "";
+        if (key == _lastAutoLayout) return;
+        _lastAutoLayout = key;
+        if (pick is null || string.Equals(pick.Name, Config.ActiveLayout, StringComparison.OrdinalIgnoreCase)) return;
+        Log($"layout \"{pick.Name}\" fits now ({LayoutRules.Describe(pick)}), switching to it");
+        SwitchLayout(pick);
+        _manager?.Fill();
     }
 
     /// <summary>Shows the next (or previous) widget of the stack this widget is in.</summary>
@@ -1240,6 +1324,7 @@ internal sealed class TrayApp : ApplicationContext
         Log($"display settings changed: {monitors.Count} monitor(s) connected");
         foreach (var w in Config.Widgets) MonitorLayout.StampBaselineIfMissing(w, monitors);
         _supervisor.OnDisplayChanged(monitors);
+        CheckSchedules();
     }
 
     // ---------- tray menu ----------
@@ -1275,6 +1360,7 @@ internal sealed class TrayApp : ApplicationContext
         string peekText = ActiveHotkeyText is { } hkText ? $"Show widgets on top\t{hkText}" : "Show widgets on top";
         _menu.Items.Add(peekText, null, (_, _) => _supervisor.Peek());
         _menu.Items.Add(BuildLayoutsMenu());
+        _menu.Items.Add(new ToolStripMenuItem("Quiet mode (hide all widgets)", null, (_, _) => SetQuiet(!_quietNow)) { Checked = _quietNow });
         _menu.Items.Add("Manage widgets...", null, (_, _) => ShowManager());
         _menu.Items.Add("Settings...", null, (_, _) => ShowSettings(null));
         if (LastRemovedName is { } removed)
@@ -1405,6 +1491,7 @@ internal sealed class TrayApp : ApplicationContext
         _log.Info($"quitting, closeWidgets={closeWidgets}");
         SetEditMode(false);
         _tick.Stop();
+        _scheduleTick.Stop();
         _clipTick.Stop();
         _displayDebounce.Stop();
         _homeTick?.Stop();
@@ -1426,6 +1513,7 @@ internal sealed class TrayApp : ApplicationContext
         SystemEvents.PowerModeChanged -= _onPowerModeChanged;
             _shellWindow.Dispose();
             _tick.Dispose();
+            _scheduleTick.Dispose();
             _homeTick?.Dispose();
             _hoverButton?.Dispose();
             _updateTimer?.Dispose();

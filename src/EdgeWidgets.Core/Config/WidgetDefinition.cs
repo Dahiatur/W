@@ -137,6 +137,14 @@ public sealed class EdgeWidgetsConfig
     /// <summary>Saved arrangements of widgets you can switch between from the tray.</summary>
     public List<SavedLayout> Layouts { get; set; } = new();
 
+    /// <summary>Quiet mode switched on by hand: every widget is hidden.</summary>
+    public bool Quiet { get; set; }
+
+    /// <summary>Quiet hours: widgets are hidden from QuietFrom to QuietTo ("22:00" to "07:00") on QuietDays (empty = every day).</summary>
+    public string QuietFrom { get; set; } = "";
+    public string QuietTo { get; set; } = "";
+    public string QuietDays { get; set; } = "";
+
     /// <summary>Name of the layout last switched to or saved ("" if none).</summary>
     public string ActiveLayout { get; set; } = "";
 }

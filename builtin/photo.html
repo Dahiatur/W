@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photo · EdgeWidgets</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  html, body { background: #000; }
+  img { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity 0.8s; }
+  body.fit img { object-fit: contain; }
+  img.out { opacity: 0; }
+  #empty { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; background: var(--bg); color: var(--muted); text-align: center; padding: 16px; }
+  .tools button, .tools select { background: rgba(0, 0, 0, 0.55); color: #fff; border-color: rgba(255, 255, 255, 0.3); font-size: 12px; padding: 2px 8px; }
+  .tools select { border-radius: 6px; }
+  #status { position: fixed; left: 8px; bottom: 6px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; opacity: 0; transition: opacity 0.15s; }
+  body:hover #status { opacity: 0.85; }
+</style>
+</head>
+<body>
+  <img id="a" alt=""><img id="b" alt="" class="out">
+  <div id="empty"><div>Choose one photo, or several for a slideshow.</div><button id="choose1">Choose photos</button></div>
+  <div class="tools">
+    <select id="every" title="Next photo every">
+      <option value="10">10 s</option><option value="60">1 min</option><option value="300">5 min</option>
+      <option value="1800">30 min</option><option value="0">Don't change</option>
+    </select>
+    <button id="fit" title="Show the whole photo or fill the widget">Fit</button>
+    <button id="choose2">Photos...</button>
+  </div>
+  <div id="status"></div>
+  <input id="file" type="file" accept="image/*" multiple class="hidden">
+<script src="common.js"></script>
+<script>
+  "use strict";
+  // Photos are copied (made smaller) into Edge's storage for this widget, so the widget keeps
+  // working when the originals move. IndexedDB holds them; the order and settings are in localStorage.
+  const $ = (i) => document.getElementById(i);
+  const MAX = 1920;
+  let photos = [], index = EW.get("index", 0), timer = 0, front = $("a"), back = $("b");
+
+  function openDb() {
+    return new Promise((ok, fail) => {
+      const r = indexedDB.open("edgewidgets-photos", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("photos");
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => fail(r.error);
+    });
+  }
+  async function load() {
+    const db = await openDb();
+    return new Promise((ok, fail) => {
+      const q = db.transaction("photos").objectStore("photos").get(EW.id);
+      q.onsuccess = () => ok(q.result || []);
+      q.onerror = () => fail(q.error);
+    });
+  }
+  async function save(list) {
+    const db = await openDb();
+    return new Promise((ok, fail) => {
+      const t = db.transaction("photos", "readwrite");
+      t.objectStore("photos").put(list, EW.id);
+      t.oncomplete = ok; t.onerror = () => fail(t.error);
+    });
+  }
+  async function shrink(file) {
+    const bmp = await createImageBitmap(file);
+    const s = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+    const c = new OffscreenCanvas(Math.round(bmp.width * s), Math.round(bmp.height * s));
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    return c.convertToBlob({ type: "image/jpeg", quality: 0.88 });
+  }
+  function show(i, fade) {
+    if (!photos.length) return;
+    index = ((i % photos.length) + photos.length) % photos.length;
+    EW.set("index", index);
+    const url = URL.createObjectURL(photos[index]);
+    const target = fade ? back : front;
+    target.onload = () => {
+      if (fade) { back.classList.remove("out"); front.classList.add("out"); [front, back] = [back, front]; }
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    };
+    target.src = url;
+    $("status").textContent = photos.length > 1 ? `${index + 1} of ${photos.length}` : "";
+  }
+  function schedule() {
+    clearInterval(timer);
+    const every = +$("every").value;
+    if (every > 0 && photos.length > 1) timer = setInterval(() => show(index + 1, true), every * 1000);
+  }
+  function refresh() {
+    $("empty").classList.toggle("hidden", photos.length > 0);
+    show(index, false);
+    schedule();
+  }
+  async function choose(files) {
+    const list = [];
+    for (const f of files) { try { list.push(await shrink(f)); } catch (e) { /* not a picture */ } }
+    if (!list.length) return;
+    photos = list; index = 0;
+    try { await save(photos); } catch (e) { $("status").textContent = "Couldn't keep the photos: " + e.message; }
+    refresh();
+  }
+  $("file").addEventListener("change", (e) => { choose([...e.target.files]); e.target.value = ""; });
+  $("choose1").onclick = $("choose2").onclick = () => $("file").click();
+  $("every").value = String(EW.get("every", 60));
+  $("every").onchange = () => { EW.set("every", +$("every").value); schedule(); };
+  const applyFit = () => { document.body.classList.toggle("fit", EW.get("fit", false)); $("fit").textContent = EW.get("fit", false) ? "Fill" : "Fit"; };
+  $("fit").onclick = () => { EW.set("fit", !EW.get("fit", false)); applyFit(); };
+  applyFit();
+  // A click on the photo shows the next one.
+  [$("a"), $("b")].forEach((img) => img.addEventListener("click", () => { show(index + 1, true); schedule(); }));
+  load().then((list) => { photos = list; refresh(); }, () => refresh());
+</script>
+</body>
+</html>

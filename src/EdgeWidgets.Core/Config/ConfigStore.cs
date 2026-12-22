@@ -95,7 +95,13 @@ public sealed class ConfigStore
         cfg.Widgets ??= new();
         cfg.Layouts ??= new();
         cfg.Layouts.RemoveAll(l => l is null || string.IsNullOrWhiteSpace(l.Name));
-        foreach (var l in cfg.Layouts) l.Items ??= new();
+        foreach (var l in cfg.Layouts)
+        {
+            l.Items ??= new();
+            l.AutoFrom ??= ""; l.AutoTo ??= ""; l.AutoDays ??= "";
+            l.AutoMonitors = Math.Max(0, l.AutoMonitors);
+        }
+        cfg.QuietFrom ??= ""; cfg.QuietTo ??= ""; cfg.QuietDays ??= "";
         cfg.ActiveLayout ??= "";
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var w in cfg.Widgets)

@@ -21,6 +21,13 @@ public sealed class SavedLayout
     public string Name { get; set; } = "";
     public List<LayoutItem> Items { get; set; } = new();
 
+    // "Use automatically" rule (all optional): a time window ("09:00" to "17:00"), days
+    // ("Mon,Tue,Wed"), and a number of monitors. See LayoutRules.
+    public string AutoFrom { get; set; } = "";
+    public string AutoTo { get; set; } = "";
+    public string AutoDays { get; set; } = "";
+    public int AutoMonitors { get; set; }
+
     /// <summary>Records which widgets are shown and where.</summary>
     public static SavedLayout Capture(string name, EdgeWidgetsConfig cfg) => new()
     {
@@ -61,8 +68,16 @@ public sealed class SavedLayout
     public static SavedLayout SaveCurrent(EdgeWidgetsConfig cfg, string name)
     {
         var layout = Capture(name, cfg);
-        cfg.Layouts.RemoveAll(l => string.Equals(l.Name, layout.Name, StringComparison.OrdinalIgnoreCase));
-        cfg.Layouts.Add(layout);
+        int at = cfg.Layouts.FindIndex(l => string.Equals(l.Name, layout.Name, StringComparison.OrdinalIgnoreCase));
+        if (at >= 0)
+        {
+            // Updating a layout keeps its place in the list and its "use automatically" rule.
+            var old = cfg.Layouts[at];
+            (layout.AutoFrom, layout.AutoTo, layout.AutoDays, layout.AutoMonitors) = (old.AutoFrom, old.AutoTo, old.AutoDays, old.AutoMonitors);
+            cfg.Layouts.RemoveAll(l => string.Equals(l.Name, layout.Name, StringComparison.OrdinalIgnoreCase));
+            cfg.Layouts.Insert(Math.Min(at, cfg.Layouts.Count), layout);
+        }
+        else cfg.Layouts.Add(layout);
         cfg.ActiveLayout = layout.Name;
         return layout;
     }

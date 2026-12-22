@@ -91,7 +91,7 @@ public sealed class WidgetHost
     {
         _snapshot = _finder.Snapshot();
         var t = EffectiveTargetRect;
-        var req = new AppWindowRequest(Definition.Id, Definition.Url, Definition.EdgeProfile,
+        var req = new AppWindowRequest(Definition.Id, BuiltinWidgets.Resolve(Definition.Url, Definition.Id), Definition.EdgeProfile,
             t.Left, t.Top, t.Width, t.Height);
         _log(LogLevel.Info, $"launching: {_launcher.BuildArguments(req)}");
         try
@@ -213,7 +213,7 @@ public sealed class WidgetHost
         {
             if (_parked == value) return;
             _parked = value;
-            _log(LogLevel.Info, value ? "parked (another widget of its stack is showing)" : "showing (its turn in the stack)");
+            _log(LogLevel.Info, value ? "hidden off screen (quiet mode, or another widget of its stack is showing)" : "showing again");
             if (State == WidgetState.Running && IsWindow(Hwnd)) ApplyGeometry();
         }
     }

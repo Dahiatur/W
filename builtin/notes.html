@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Notes · EdgeWidgets</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  :root { --note: #fff6c4; --note-fg: #2b2614; }
+  @media (prefers-color-scheme: dark) { :root { --note: #2c2a1f; --note-fg: #f1ead0; } }
+  html, body { background: var(--note); color: var(--note-fg); }
+  textarea {
+    width: 100%; height: 100%; border: 0; outline: 0; resize: none; background: transparent;
+    padding: 14px 16px; font-size: 15px; line-height: 1.45; user-select: text;
+  }
+  textarea::placeholder { color: color-mix(in srgb, var(--note-fg) 45%, transparent); }
+  #saved { position: fixed; right: 10px; bottom: 6px; font-size: 11px; opacity: 0; transition: opacity 0.4s; color: color-mix(in srgb, var(--note-fg) 60%, transparent); }
+  #saved.show { opacity: 1; }
+  .tools button { background: var(--note); color: var(--note-fg); }
+</style>
+</head>
+<body>
+  <textarea id="text" spellcheck="true" placeholder="Type a note. It's kept when you close EdgeWidgets."></textarea>
+  <div class="tools">
+    <button id="smaller" title="Smaller text">A-</button>
+    <button id="bigger" title="Bigger text">A+</button>
+  </div>
+  <div id="saved">Saved</div>
+<script src="common.js"></script>
+<script>
+  "use strict";
+  const text = document.getElementById("text"), saved = document.getElementById("saved");
+  text.value = EW.get("text", "");
+  let size = EW.get("size", 15);
+  const applySize = () => { text.style.fontSize = size + "px"; };
+  applySize();
+  let timer = 0;
+  text.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (EW.set("text", text.value)) { saved.classList.add("show"); setTimeout(() => saved.classList.remove("show"), 900); }
+    }, 400);
+  });
+  addEventListener("beforeunload", () => EW.set("text", text.value));
+  document.getElementById("smaller").onclick = () => { size = Math.max(10, size - 1); EW.set("size", size); applySize(); };
+  document.getElementById("bigger").onclick = () => { size = Math.min(40, size + 1); EW.set("size", size); applySize(); };
+  // Another widget window, or the same note open twice, may change it: keep them in step.
+  addEventListener("storage", (e) => { if (e.key && e.key.endsWith(":text") && e.key.includes(EW.id) && document.activeElement !== text) text.value = EW.get("text", ""); });
+</script>
+</body>
+</html>

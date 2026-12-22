@@ -13,6 +13,11 @@ public static class WidgetAddress
         uri = null!;
         string s = (text ?? "").Trim();
         if (s.Length == 0 || s.Any(char.IsWhiteSpace)) return false;
+        if (BuiltinWidgets.IsBuiltin(s))
+        {
+            uri = new Uri(BuiltinWidgets.Scheme + s[BuiltinWidgets.Scheme.Length..]);
+            return true;
+        }
 
         if (!s.Contains("://"))
         {
@@ -31,6 +36,7 @@ public static class WidgetAddress
     public static string SuggestName(Uri uri)
     {
         if (WidgetPreset.ForUrl(uri.ToString()) is { } p) return p.Name.Split(" (")[0];
+        if (BuiltinWidgets.Kind(uri.ToString()) is string k) return BuiltinWidgets.Kinds.First(x => x.Kind == k).Name;
         string host = uri.Host;
         if (host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) host = host[4..];
         return host;

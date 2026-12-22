@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clock · EdgeWidgets</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { display: flex; flex-direction: column; padding: 6% 8%; cursor: default; }
+  .timebox { flex: 3; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .datebox { flex: 1; min-height: 0; display: flex; align-items: flex-start; justify-content: center; }
+  #time { font-weight: 600; white-space: nowrap; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  #ampm { font-size: 0.35em; font-weight: 500; margin-left: 0.15em; color: var(--muted); }
+  #date { color: var(--muted); white-space: nowrap; line-height: 1.1; }
+</style>
+</head>
+<body title="Click to switch between 12 and 24 hours">
+  <div class="timebox"><div id="time"></div></div>
+  <div class="datebox"><div id="date"></div></div>
+<script src="common.js"></script>
+<script>
+  "use strict";
+  let hour24 = EW.get("hour24", null);
+  if (hour24 === null) hour24 = !new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12;
+  const timeEl = document.getElementById("time"), dateEl = document.getElementById("date");
+  let lastText = "", lastSize = "";
+
+  function render() {
+    const now = new Date();
+    let h = now.getHours(), m = String(now.getMinutes()).padStart(2, "0");
+    let html;
+    if (hour24) html = `${String(h).padStart(2, "0")}:${m}`;
+    else html = `${(h % 12) || 12}:${m}<span id="ampm">${h < 12 ? "AM" : "PM"}</span>`;
+    const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    const size = innerWidth + "x" + innerHeight;
+    if (html + date === lastText && size === lastSize) return;
+    timeEl.innerHTML = html; dateEl.textContent = date;
+    EW.fit(timeEl, 400); EW.fit(dateEl, 60);
+    lastText = html + date; lastSize = size;
+  }
+  document.body.addEventListener("click", () => { hour24 = !hour24; EW.set("hour24", hour24); lastText = ""; render(); });
+  addEventListener("resize", render);
+  render();
+  setInterval(render, 1000);
+</script>
+</body>
+</html>

@@ -378,6 +378,15 @@ internal sealed class MainWindow : Form
         var actions = Row(
             Btn("Switch to", () => { if (Sel() is { } l) _app.SwitchLayout(l); }),
             Btn("Update with current", () => { if (Sel() is { } l) _app.UpdateLayout(l); }),
+            Btn("Use automatically...", () =>
+            {
+                if (Sel() is not { } l) return;
+                using var dlg = new ScheduleDialog($"Use \"{l.Name}\" automatically",
+                    "EdgeWidgets switches to this layout when the time, day or number of monitors fits. " +
+                    "You can still switch by hand; the rule takes over again the next time it starts to fit.",
+                    l.AutoFrom, l.AutoTo, l.AutoDays, l.AutoMonitors, withMonitors: true, Core.Windows.MonitorLayout.QueryAll().Count);
+                if (dlg.ShowDialog(this) == DialogResult.OK) _app.SetLayoutRule(l, dlg.From, dlg.To, dlg.Days, dlg.Monitors);
+            }),
             Btn("Rename...", () =>
             {
                 if (Sel() is not { } l) return;
@@ -406,7 +415,8 @@ internal sealed class MainWindow : Form
 
     private sealed record LayoutItemView(SavedLayout Layout, bool Active)
     {
-        public override string ToString() => Layout.Name + (Active ? "  (in use)" : "") + $"  \u2022  {Layout.Items.Count(i => i.Enabled)} shown";
+        public override string ToString() => Layout.Name + (Active ? "  (in use)" : "") + $"  \u2022  {Layout.Items.Count(i => i.Enabled)} shown" +
+            (LayoutRules.HasRule(Layout) ? $"  \u2022  auto: {LayoutRules.Describe(Layout)}" : "");
     }
 
     // ---------- General ----------
@@ -421,6 +431,21 @@ internal sealed class MainWindow : Form
         col.Controls.Add(Para("When this is off, widgets stay on the desktop after Quit and are picked up again at the next start."));
         col.Controls.Add(Toggle("Show a small menu button on a widget when the mouse is over it", cfg.HoverButton, _app.SetHoverButton));
         col.Controls.Add(Para("The button opens Refresh, Go back to its page, Edit and Hide. Widgets still can't be moved by accident."));
+
+        col.Controls.Add(Heading("Quiet mode"));
+        col.Controls.Add(Toggle("Quiet mode: hide all widgets now", _app.IsQuiet, _app.SetQuiet));
+        string hours = cfg.QuietFrom.Length > 0 || cfg.QuietTo.Length > 0
+            ? (cfg.QuietFrom == cfg.QuietTo ? "all day" : $"from {cfg.QuietFrom} to {cfg.QuietTo}") +
+              (cfg.QuietDays.Length > 0 ? $" on {cfg.QuietDays.Replace(",", ", ")}" : " every day")
+            : "none";
+        col.Controls.Add(Para($"Quiet hours hide the widgets at set times, such as at night or during class. Quiet hours: {hours}. " +
+                              "Also in the tray menu."));
+        col.Controls.Add(Row(Btn("Set quiet hours...", () =>
+        {
+            using var dlg = new ScheduleDialog("Quiet hours", "Your widgets are hidden during these hours and shown again afterwards.",
+                cfg.QuietFrom, cfg.QuietTo, cfg.QuietDays, 0, withMonitors: false, 0);
+            if (dlg.ShowDialog(this) == DialogResult.OK) _app.SetQuietHours(dlg.From, dlg.To, dlg.Days);
+        })));
         return col;
     }
 

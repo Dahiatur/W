@@ -190,12 +190,12 @@ public sealed class M3Tests
     [Fact]
     public void All_presets_have_valid_urls_sizes_and_zoom_steps()
     {
-        Assert.Equal(12, WidgetPreset.All.Count);
+        Assert.Equal(16, WidgetPreset.All.Count);
         foreach (var p in WidgetPreset.All)
         {
             Assert.False(string.IsNullOrWhiteSpace(p.Name));
             Assert.False(string.IsNullOrWhiteSpace(p.TitleMatch));
-            Assert.True(Uri.TryCreate(p.Url, UriKind.Absolute, out var uri) && uri.Scheme == "https", p.Name);
+            Assert.True(BuiltinWidgets.IsBuiltin(p.Url) || (Uri.TryCreate(p.Url, UriKind.Absolute, out var uri) && uri.Scheme == "https"), p.Name);
             Assert.True(p.Width >= 120 && p.Height >= 120, p.Name);
             Assert.Contains(p.Zoom, ZoomController.Steps);
             var def = p.ToDefinition(0, 0, 1.0);
@@ -954,7 +954,7 @@ public sealed class ZeroFourteenTests
     [Fact]
     public void Every_preset_has_a_gallery_category_and_site()
     {
-        var known = new[] { "Calendar", "Tasks and notes", "Mail", "Music" };
+        var known = new[] { "Calendar", "Tasks and notes", "Mail", "Music", "Built in" };
         Assert.All(WidgetPreset.All, p =>
         {
             Assert.Contains(p.Category, known);
@@ -1196,5 +1196,89 @@ public sealed class CalendarFillTests
         Assert.Equal(WidgetPreset.GmailCss, WidgetPreset.UpgradeCss(WidgetPreset.GmailCss));
         Assert.Equal("", WidgetPreset.UpgradeCss(null));
         Assert.Equal(WidgetPreset.CalendarCss, WidgetPreset.UpgradeCss(WidgetPreset.CalendarCss));
+    }
+}
+
+public sealed class ZeroSeventeenTests
+{
+    private static DateTime At(DayOfWeek day, int h, int m = 0)
+    {
+        var d = new DateTime(2026, 12, 20); // a Sunday
+        return d.AddDays(((int)day - (int)d.DayOfWeek + 7) % 7).AddHours(h).AddMinutes(m);
+    }
+
+    [Fact]
+    public void Time_window_daytime_and_past_midnight()
+    {
+        Assert.True(TimeWindow.Contains("09:00", "17:00", "", At(DayOfWeek.Monday, 9)));
+        Assert.False(TimeWindow.Contains("09:00", "17:00", "", At(DayOfWeek.Monday, 17)));
+        Assert.False(TimeWindow.Contains("9:00", "17:00", "Mon,Tue", At(DayOfWeek.Saturday, 10)));
+        // 22:00-07:00 on Friday: Friday night and early Saturday, not early Friday.
+        Assert.True(TimeWindow.Contains("22:00", "07:00", "Fri", At(DayOfWeek.Friday, 23)));
+        Assert.True(TimeWindow.Contains("22:00", "07:00", "Fri", At(DayOfWeek.Saturday, 6, 59)));
+        Assert.False(TimeWindow.Contains("22:00", "07:00", "Fri", At(DayOfWeek.Friday, 6)));
+        Assert.True(TimeWindow.Contains("00:00", "00:00", "Sun", At(DayOfWeek.Sunday, 15)));
+        Assert.False(TimeWindow.Contains("", "", "", At(DayOfWeek.Sunday, 15)));
+        Assert.Null(TimeWindow.ParseTime("25:00"));
+        Assert.Equal("Mon,Wed,Sun", TimeWindow.FormatDays(TimeWindow.ParseDays("sun, Monday;wed, nonsense")));
+    }
+
+    [Fact]
+    public void Layout_rules_pick_the_most_specific_fit()
+    {
+        var cfg = new EdgeWidgetsConfig();
+        cfg.Layouts.Add(new SavedLayout { Name = "Home" });
+        cfg.Layouts.Add(new SavedLayout { Name = "Work", AutoFrom = "09:00", AutoTo = "17:00", AutoDays = "Mon,Tue,Wed,Thu,Fri" });
+        cfg.Layouts.Add(new SavedLayout { Name = "Docked work", AutoFrom = "09:00", AutoTo = "17:00", AutoDays = "Mon,Tue,Wed,Thu,Fri", AutoMonitors = 2 });
+        cfg.Layouts.Add(new SavedLayout { Name = "Laptop", AutoMonitors = 1 });
+
+        Assert.Equal("Work", LayoutRules.Choose(cfg, At(DayOfWeek.Tuesday, 10), 3)?.Name);
+        Assert.Equal("Docked work", LayoutRules.Choose(cfg, At(DayOfWeek.Tuesday, 10), 2)?.Name);
+        Assert.Equal("Laptop", LayoutRules.Choose(cfg, At(DayOfWeek.Saturday, 10), 1)?.Name);
+        Assert.Null(LayoutRules.Choose(cfg, At(DayOfWeek.Saturday, 10), 2));
+        Assert.Equal("Mon,Tue,Wed,Thu,Fri 09:00-17:00, 2 monitors", LayoutRules.Describe(cfg.Layouts[2]));
+        Assert.Equal("", LayoutRules.Describe(cfg.Layouts[0]));
+    }
+
+    [Fact]
+    public void Updating_a_layout_keeps_its_rule_and_place()
+    {
+        var cfg = new EdgeWidgetsConfig();
+        cfg.Widgets.Add(new WidgetDefinition { Id = "a", Url = "https://a.example/" });
+        cfg.Layouts.Add(new SavedLayout { Name = "Work", AutoMonitors = 2, AutoFrom = "08:00" });
+        cfg.Layouts.Add(new SavedLayout { Name = "Home" });
+        SavedLayout.SaveCurrent(cfg, "work");
+        Assert.Equal("work", cfg.Layouts[0].Name);
+        Assert.Equal(2, cfg.Layouts[0].AutoMonitors);
+        Assert.Equal("08:00", cfg.Layouts[0].AutoFrom);
+        Assert.Single(cfg.Layouts[0].Items);
+    }
+
+    [Fact]
+    public void Quiet_mode_by_hand_or_by_hours()
+    {
+        var cfg = new EdgeWidgetsConfig { QuietFrom = "22:00", QuietTo = "07:00" };
+        Assert.True(QuietMode.IsQuiet(cfg, At(DayOfWeek.Monday, 23)));
+        Assert.False(QuietMode.IsQuiet(cfg, At(DayOfWeek.Monday, 12)));
+        cfg.Quiet = true;
+        Assert.True(QuietMode.IsQuiet(cfg, At(DayOfWeek.Monday, 12)));
+        Assert.False(QuietMode.InQuietHours(new EdgeWidgetsConfig { QuietDays = "Mon" }, At(DayOfWeek.Monday, 12)));
+    }
+
+    [Fact]
+    public void Builtin_addresses_resolve_to_the_page_with_the_widget_id()
+    {
+        BuiltinWidgets.Folder = @"C:\Program Files\EdgeWidgets\builtin";
+        Assert.True(BuiltinWidgets.IsBuiltin("builtin:Clock"));
+        Assert.False(BuiltinWidgets.IsBuiltin("builtin:weather"));
+        Assert.Equal("file:///C:/Program%20Files/EdgeWidgets/builtin/notes.html?id=ab%2012", BuiltinWidgets.Resolve("builtin:notes", "ab 12"));
+        Assert.EndsWith("clock.html?id=x&hour24=1", BuiltinWidgets.Resolve("builtin:clock?hour24=1", "x"));
+        Assert.Equal("https://a.example/", BuiltinWidgets.Resolve("https://a.example/", "x"));
+
+        Assert.True(WidgetAddress.TryNormalize("builtin:countdown", out var u));
+        Assert.Equal("Countdown", WidgetAddress.SuggestName(u));
+        Assert.Equal("Photo", WidgetPreset.ForUrl("builtin:photo")?.Name);
+        Assert.Equal("Built in", WidgetPreset.ForUrl("builtin:clock")?.Category);
+        Assert.Equal("Google Calendar (day)", WidgetPreset.ForUrl("https://calendar.google.com/calendar/u/0/r/day")?.Name);
     }
 }

@@ -11,11 +11,12 @@ public sealed record WidgetPreset(string Name, string Url, string TitleMatch, in
         var n when n.Contains("Calendar") => "Calendar",
         var n when n.Contains("Mail") || n == "Gmail" => "Mail",
         var n when n.Contains("Music") => "Music",
+        _ when BuiltinWidgets.IsBuiltin(Url) => "Built in",
         _ => "Tasks and notes",
     };
 
     /// <summary>The site's address without https://, for the gallery.</summary>
-    public string Site => new Uri(Url).Host;
+    public string Site => BuiltinWidgets.IsBuiltin(Url) ? "comes with EdgeWidgets" : new Uri(Url).Host;
 
     // Compact styles (need the companion extension). They use page landmarks (role attributes)
     // rather than Google's generated class names, which change often. Checked against the live
@@ -89,17 +90,24 @@ public sealed record WidgetPreset(string Name, string Url, string TitleMatch, in
         new WidgetPreset("Microsoft To Do", "https://to-do.microsoft.com/tasks/myday", "To Do", 380, 540, 0.9),
         new WidgetPreset("Todoist", "https://app.todoist.com/app/today", "Todoist", 380, 540, 0.9),
         new WidgetPreset("YouTube Music", "https://music.youtube.com/", "YouTube Music", 420, 520, 0.8),
+        new WidgetPreset("Clock", "builtin:clock", BuiltinWidgets.TitleMark, 300, 160, 1.0),
+        new WidgetPreset("Notes", "builtin:notes", BuiltinWidgets.TitleMark, 320, 320, 1.0),
+        new WidgetPreset("Countdown", "builtin:countdown", BuiltinWidgets.TitleMark, 300, 180, 1.0),
+        new WidgetPreset("Photo", "builtin:photo", BuiltinWidgets.TitleMark, 360, 270, 1.0),
     };
 
     /// <summary>The preset for a page, matched by site and path (e.g. any Google Calendar
     /// address picks a Calendar preset), so a page added from Edge gets its compact style.</summary>
     public static WidgetPreset? ForUrl(string url)
     {
+        if (BuiltinWidgets.Kind(url) is string kind)
+            return All.FirstOrDefault(p => BuiltinWidgets.Kind(p.Url) == kind);
         if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return null;
         WidgetPreset? best = null;
         int bestLen = -1;
         foreach (var p in All)
         {
+            if (BuiltinWidgets.IsBuiltin(p.Url)) continue;
             var pu = new Uri(p.Url);
             if (!string.Equals(pu.Host, u.Host, StringComparison.OrdinalIgnoreCase)) continue;
             string path = StripAccount(pu.AbsolutePath).TrimEnd('/');
