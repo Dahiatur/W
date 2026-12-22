@@ -128,7 +128,7 @@ internal sealed class WidgetEditorDialog : Form
 
         var hint = new Label
         {
-            AutoSize = true, MaximumSize = new Size(480, 0), ForeColor = SystemColors.GrayText,
+            AutoSize = true, MaximumSize = new Size(480, 0), ForeColor = Theme.Muted,
             Text = "Auto refresh and custom CSS need the EdgeWidgets companion extension (tray > Edge extension). " +
                    "With it, zoom applies to this widget only. Without it, Edge remembers zoom per website, so it also " +
                    "changes normal tabs of that site. Position and size are set in Edit layout mode.",

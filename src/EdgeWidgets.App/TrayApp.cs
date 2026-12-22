@@ -33,7 +33,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ShellMessageWindow _shellWindow;
     private readonly FileSystemWatcher _watcher;
     private readonly List<EditOverlay> _overlays = new();
-    private ManagerForm? _manager;
+    private MainWindow? _manager;
     private DateTime _ignoreFileChangesUntil;
 
     public EdgeWidgetsConfig Config { get; private set; }
@@ -155,6 +155,7 @@ internal sealed class TrayApp : ApplicationContext
         };
         SystemEvents.PowerModeChanged += _onPowerModeChanged;
         _shellWindow = new ShellMessageWindow(_store.Scope, OnExplorerRestarted, () => Quit(closeWidgetsOverride: true));
+        ListenForShowSignal();
         _shellWindow.HotkeyPressed = () =>
         {
             try { _supervisor.Peek(); }
@@ -338,21 +339,60 @@ internal sealed class TrayApp : ApplicationContext
     public string LogFolder => _logDir;
     public bool LogLevelFromCommandLine => _cliLogLevel is not null;
 
-    /// <summary>Saves the general settings from the settings window. Returns a warning, or null when all went fine.</summary>
-    public string? ApplySettings(string peekHotkey, bool closeWidgetsOnExit, bool checkForUpdates, string logLevel)
+    /// <summary>Sets the peek shortcut ("" for none). Returns a warning for the person, or null when it works.</summary>
+    public string? SetPeekHotkey(string hotkey)
     {
-        Config.PeekHotkey = peekHotkey;
-        Config.CloseWidgetsOnExit = closeWidgetsOnExit;
-        bool updatesTurnedOn = checkForUpdates && !Config.CheckForUpdates;
-        Config.CheckForUpdates = checkForUpdates;
-        Config.LogLevel = logLevel;
+        Config.PeekHotkey = hotkey.Length == 0 ? "none" : hotkey;
         Save(Config);
-        ApplyConfiguredLogLevel(Config);
-        _log.Info($"settings saved: peek={peekHotkey}, closeOnExit={closeWidgetsOnExit}, updates={checkForUpdates}, log={logLevel}");
-        if (updatesTurnedOn) _ = CheckForUpdatesAsync(userAsked: false);
-        _registeredHotkey = null; // force a fresh registration so a clash is reported now
+        _registeredHotkey = null; // register again now, so a clash is reported right away
         return ApplyHotkey();
     }
+
+    public void SetCloseWidgetsOnExit(bool on) { Config.CloseWidgetsOnExit = on; Save(Config); }
+
+    public void SetCheckForUpdates(bool on)
+    {
+        bool turnedOn = on && !Config.CheckForUpdates;
+        Config.CheckForUpdates = on;
+        Save(Config);
+        if (turnedOn) _ = CheckForUpdatesAsync(userAsked: false);
+    }
+
+    public void SetLogLevel(string level)
+    {
+        Config.LogLevel = level;
+        Save(Config);
+        ApplyConfiguredLogLevel(Config);
+    }
+
+    /// <summary>Saves the look and reopens the manager so it's drawn in it.</summary>
+    public void SetTheme(string theme)
+    {
+        Config.Theme = theme;
+        Save(Config);
+        Theme.Apply(theme);
+        _log.Info($"theme: {theme}");
+    }
+
+    /// <summary>The widget's window and the frame around its page, while it's running.</summary>
+    public (IntPtr Hwnd, EdgeWidgets.Core.Windows.Insets Insets)? RunningWindow(string id)
+    {
+        var h = _supervisor.Get(id);
+        return h is { State: WidgetState.Running } && IsWindow(h.Hwnd) ? (h.Hwnd, h.ContentInsets) : null;
+    }
+
+    /// <summary>"ok", "warn" or "off", for the status light on a widget card.</summary>
+    public string HealthOf(string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null || !def.Enabled) return "off";
+        if (_bridge.HasFailed(id)) return "warn";
+        return _supervisor.Get(id)?.State == WidgetState.Running ? "ok" : "warn";
+    }
+
+    public bool ExtensionConnected => _bridge.IsConnected;
+    public string? ExtensionOutdated => _bridge.OutdatedVersion;
+    public IReadOnlyList<(string Profile, bool Connected)> ExtensionProfiles => _bridge.ProfileStatus();
 
     public Task CheckForUpdatesNow() => CheckForUpdatesAsync(userAsked: true);
     public void OpenConfigFile() => Open(_store.Path);
@@ -445,13 +485,7 @@ internal sealed class TrayApp : ApplicationContext
             foreach (var l in Config.Layouts)
             {
                 var layout = l;
-                del.DropDownItems.Add(layout.Name, null, (_, _) =>
-                {
-                    Config.Layouts.Remove(layout);
-                    if (string.Equals(Config.ActiveLayout, layout.Name, StringComparison.OrdinalIgnoreCase)) Config.ActiveLayout = "";
-                    Save(Config);
-                    _log.Info($"deleted layout \"{layout.Name}\"");
-                });
+                del.DropDownItems.Add(layout.Name, null, (_, _) => DeleteLayout(layout));
             }
             menu.DropDownItems.Add(del);
         }
@@ -466,6 +500,37 @@ internal sealed class TrayApp : ApplicationContext
         Commit();
     }
 
+    /// <summary>Saves where the widgets are now into an existing layout.</summary>
+    public void UpdateLayout(SavedLayout layout)
+    {
+        SavedLayout.SaveCurrent(Config, layout.Name);
+        Save(Config);
+        _log.Info($"updated layout \"{layout.Name}\"");
+        _manager?.Fill();
+    }
+
+    public bool RenameLayout(SavedLayout layout, string newName)
+    {
+        newName = newName.Trim();
+        if (newName.Length == 0 || Config.Layouts.Any(l => l != layout && string.Equals(l.Name, newName, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (string.Equals(Config.ActiveLayout, layout.Name, StringComparison.OrdinalIgnoreCase)) Config.ActiveLayout = newName;
+        _log.Info($"renamed layout \"{layout.Name}\" to \"{newName}\"");
+        layout.Name = newName;
+        Save(Config);
+        _manager?.Fill();
+        return true;
+    }
+
+    public void DeleteLayout(SavedLayout layout)
+    {
+        Config.Layouts.Remove(layout);
+        if (string.Equals(Config.ActiveLayout, layout.Name, StringComparison.OrdinalIgnoreCase)) Config.ActiveLayout = "";
+        Save(Config);
+        _log.Info($"deleted layout \"{layout.Name}\"");
+        _manager?.Fill();
+    }
+
     public void SaveLayoutAs()
     {
         string suggested = Config.ActiveLayout.Length > 0 ? Config.ActiveLayout : $"Layout {Config.Layouts.Count + 1}";
@@ -475,6 +540,7 @@ internal sealed class TrayApp : ApplicationContext
         SavedLayout.SaveCurrent(Config, name);
         Save(Config);
         _log.Info($"{(replacing ? "updated" : "saved")} layout \"{name.Trim()}\"");
+        _manager?.Fill();
     }
 
     // ---------- backup ----------
@@ -554,19 +620,26 @@ internal sealed class TrayApp : ApplicationContext
         return _bridge.IsLinked(id) ? status + " (extension)" : status;
     }
 
-    public void AddWidget(IWin32Window? owner) => AddWidget(owner, null, null, null);
+    /// <summary>Opens the widget gallery, then the widget dialog for the pick.</summary>
+    public void AddWidget(IWin32Window? owner)
+    {
+        using var gallery = new GalleryDialog();
+        if (gallery.ShowDialog(owner) != DialogResult.OK) return;
+        if (gallery.Choice is { } p) AddWidget(owner, p.Url, p.Name.Split(" (")[0], null, fromExtension: false);
+        else AddWidget(owner, null, null, null, fromExtension: false);
+    }
 
     /// <summary>Opens the add dialog filled in with a page sent by the extension's button.</summary>
     private void AddFromExtension(string url, string title, string? profile)
     {
         if (_addingFromExtension) return;
         _addingFromExtension = true;
-        try { AddWidget(null, url, title, profile); }
+        try { AddWidget(null, url, title, profile, fromExtension: true); }
         finally { _addingFromExtension = false; }
     }
     private bool _addingFromExtension;
 
-    private void AddWidget(IWin32Window? owner, string? url, string? title, string? profile)
+    private void AddWidget(IWin32Window? owner, string? url, string? title, string? profile, bool fromExtension)
     {
         var monitors = MonitorLayout.QueryAll();
         var active = owner is not null && GetWindowRect(owner.Handle, out var ownerRect)
@@ -581,6 +654,8 @@ internal sealed class TrayApp : ApplicationContext
             Zoom = 1.0,
             Monitor = active.DeviceName,
             MonitorDpi = active.Dpi,
+            // New widgets use the Edge profile most of the others use (the one you're signed in with).
+            EdgeProfile = Config.Widgets.GroupBy(w => w.EdgeProfile).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key ?? "Default",
         };
         if (url is not null)
         {
@@ -598,7 +673,7 @@ internal sealed class TrayApp : ApplicationContext
             }
         }
         using var dlg = new WidgetEditorDialog(def, isNew: true, monitors, active.DeviceName);
-        if (url is not null)
+        if (fromExtension)
         {
             dlg.Text = "Add widget";
             dlg.TopMost = true; // Edge has the focus when the button is clicked
@@ -870,26 +945,79 @@ internal sealed class TrayApp : ApplicationContext
         _menu.Items.Add("Quit", null, (_, _) => Quit());
     }
 
-    private SettingsDialog? _settings;
+    public void ShowSettings(IWin32Window? owner) => ShowManager("General");
 
-    public void ShowSettings(IWin32Window? owner)
+    public static string ShowSignalName(string scope) => @"Local\EdgeWidgets.Show." + scope;
+
+    private EventWaitHandle? _showSignal;
+    private volatile bool _quitting;
+
+    /// <summary>A second start of EdgeWidgets sets this event; the running one then opens its window.</summary>
+    private void ListenForShowSignal()
     {
-        if (_settings is { IsDisposed: false }) { _settings.Activate(); return; }
-        _settings = new SettingsDialog(this);
-        try { _settings.ShowDialog(owner); }
-        finally { _settings.Dispose(); _settings = null; }
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSignalName(_store.Scope));
+        var ui = SynchronizationContext.Current;
+        var signal = _showSignal;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                while (signal.WaitOne())
+                {
+                    if (_quitting) return;
+                    ui?.Post(_ => { if (!_quitting) ShowManager(); }, null);
+                }
+            }
+            catch (ObjectDisposedException) { }
+        }) { IsBackground = true, Name = "show-signal" };
+        t.Start();
     }
 
-    private void ShowManager()
+    private void ShowManager() => ShowManager(null);
+
+    /// <summary>Opens the manager window (or brings it forward), optionally at a page such as "General".</summary>
+    public void ShowManager(string? page)
     {
         if (_manager is null || _manager.IsDisposed)
         {
-            _manager = new ManagerForm(this);
+            _manager = new MainWindow(this, page ?? MainWindow.WidgetsPage);
             _manager.FormClosed += (_, _) => _manager = null;
             _manager.Show();
         }
+        else if (page is not null) _manager.ShowPage(page);
         if (_manager.WindowState == FormWindowState.Minimized) _manager.WindowState = FormWindowState.Normal;
         _manager.Activate();
+    }
+
+    /// <summary>For --snapshot-manager: draws each section of the manager into a PNG.</summary>
+    public void SnapshotManager(string dir)
+    {
+        using var w = new MainWindow(this, MainWindow.WidgetsPage) { StartPosition = FormStartPosition.Manual, Location = new Point(-6000, -6000) };
+        w.Show();
+        foreach (var page in MainWindow.AllPages)
+        {
+            w.ShowPage(page);
+            for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+            using var bmp = new Bitmap(w.Width, w.Height);
+            w.DrawToBitmap(bmp, new Rectangle(Point.Empty, w.Size));
+            bmp.Save(Path.Combine(dir, "manager-" + page.Replace(' ', '-').ToLowerInvariant() + ".png"));
+        }
+        w.Close();
+        using var g = new GalleryDialog { StartPosition = FormStartPosition.Manual, Location = new Point(-6000, -6000) };
+        g.Show();
+        for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+        using var gb = new Bitmap(g.Width, g.Height);
+        g.DrawToBitmap(gb, new Rectangle(Point.Empty, g.Size));
+        gb.Save(Path.Combine(dir, "gallery.png"));
+        g.Close();
+    }
+
+    /// <summary>Closes and reopens the manager at the same page, e.g. after the theme changed.</summary>
+    public void ReopenManager()
+    {
+        string? page = _manager?.CurrentPage;
+        _manager?.Close();
+        ShowManager(page);
     }
 
     private static void Open(string path)
@@ -914,6 +1042,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private void Quit(bool? closeWidgetsOverride = null)
     {
+        _quitting = true;
         bool closeWidgets = closeWidgetsOverride ?? Config.CloseWidgetsOnExit;
         _log.Info($"quitting, closeWidgets={closeWidgets}");
         SetEditMode(false);

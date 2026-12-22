@@ -35,7 +35,7 @@ Download **EdgeWidgets-Setup-x.y.z.exe** (needs the [.NET 10 Desktop Runtime](ht
 
 **"Windows protected your PC".** The installer isn't signed with a paid code-signing certificate, so Microsoft Defender SmartScreen may show this warning. Click **More info**, then **Run anyway**. To check the file first, compare its SHA-256 (`Get-FileHash .\EdgeWidgets-Setup-x.y.z.exe`) with the one shown next to the download on the release page.
 
-**Updates.** EdgeWidgets checks for a new version once a day (you can turn this off in Settings). Click **Update now** and it downloads the installer, checks its SHA-256 against the release, installs it and restarts, keeping your widgets.
+**Updates.** EdgeWidgets checks for a new version once a day (you can turn this off in the manager, under Backup and updates). Click **Update now** and it downloads the installer, checks its SHA-256 against the release, installs it and restarts, keeping your widgets.
 
 ## Building the installer
 
@@ -102,8 +102,11 @@ also applies to normal tabs of that site in the same profile.
 
 ## How it behaves
 
-- **Settings.** Tray > Settings has every general option, so config.json never needs editing: the peek shortcut, start with Windows, whether Quit closes the widget windows, the daily update check, log detail, and backup and restore.
-- **Managing widgets.** Tray > Manage widgets lists them. Duplicate copies a widget with its style, Move up and Move down set the order of the list and the tray menu, and Remove can be undone with Undo remove. In the add dialog you can type an address such as `calendar.google.com`; https:// and the name are filled in for you.
+- **The manager.** Tray > Manage widgets opens one window with a sidebar: Widgets, Layouts, General, Appearance, Shortcuts, Extension, Backup and updates, and About (Ctrl+1 to Ctrl+8 jump between them). Every option is there, so config.json never needs editing, and changes apply at once.
+- **Light and dark.** The manager and its dialogs follow Windows' light or dark mode; Appearance can pin either one.
+- **Managing widgets.** Each widget has a card with a live picture of it, refreshed every few seconds, a status light (green running, amber needs attention, grey hidden), and Show, Refresh and Edit. The ... button has Duplicate (copies the widget with its style), Move earlier and Move later (the order of the cards and the tray menu), and Remove, which can be undone with Undo remove.
+- **Widget gallery.** Add widget opens a gallery of ready-made widgets by category (Calendar, Tasks and notes, Mail, Music) with search, plus Any website. Picking one opens the widget dialog already filled in; for a website you can type an address such as `calendar.google.com`, and https:// and the name are filled in for you.
+- **Layouts.** The Layouts section lists saved layouts with Switch to, Update with current, Rename and Delete.
 
 - **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.
 - **Companion Edge extension (optional).** The extension ships with EdgeWidgets (folder `extension`
@@ -144,7 +147,7 @@ also applies to normal tabs of that site in the same profile.
   linked to the extension show "(extension)" in their status, and the settings window shows whether the
   extension is connected.
 - **Updates.** Once a day (first check a minute after start) EdgeWidgets asks GitHub for the latest release. If it's newer, a notification appears and the tray menu shows **Update available**, which opens the release page; nothing is downloaded or installed automatically. **Advanced > Check for updates now** checks on demand. Set `checkForUpdates` to false to turn it off. The request carries no personal data.
-- **Peek shortcut.** Press **Win+Ctrl+W** (or tray > Show widgets on top) to bring every widget above your open windows and focus the first one. Press it again, or click any other window, to send them back; focus returns to the window you were using. Change it in tray > Settings: click the shortcut box and press the new keys, or choose No shortcut. If another app already owns the shortcut, Settings tells you so.
+- **Peek shortcut.** Press **Win+Ctrl+W** (or tray > Show widgets on top) to bring every widget above your open windows and focus the first one. Press it again, or click any other window, to send them back; focus returns to the window you were using. Change it in the manager under Shortcuts: click the shortcut box and press the new keys, or choose No shortcut. If another app already owns the shortcut, the manager tells you so.
 - **Edit layout snapping & nudging.** Dragging or resizing in Edit layout snaps to monitor working-area edges, a 24 logical-px screen margin, and other widgets (aligned edges and a 12 logical-px gap); hold `Alt` to move freely. Arrow keys nudge by 1 px (`Shift+Arrow` by 10 px, `Ctrl+Arrow` to resize), and small intentional edge overhangs (up to 32 logical px) are preserved across restarts.
 - **Multi-monitor and mixed DPI.** Widgets can be placed on any monitor and dragged between monitors in Edit layout. If a widget's monitor is unplugged, it is temporarily moved onto the primary screen without overwriting its saved placement, so plugging the monitor back in restores it. If a monitor's DPI changes, the widget scales its size while keeping its top-left corner in place (clamped only if needed to stay on screen) and re-measures Edge's title-bar insets.
 - **Desktop layer & Explorer recovery.** Widgets sit under all normal windows, show over the desktop on Win+D or when

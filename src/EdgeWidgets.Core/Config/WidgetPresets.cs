@@ -5,6 +5,18 @@ public sealed record WidgetPreset(string Name, string Url, string TitleMatch, in
 {
     public override string ToString() => Name;
 
+    /// <summary>The gallery group: Calendar, Tasks and notes, Mail, or Music.</summary>
+    public string Category => Name switch
+    {
+        var n when n.Contains("Calendar") => "Calendar",
+        var n when n.Contains("Mail") || n == "Gmail" => "Mail",
+        var n when n.Contains("Music") => "Music",
+        _ => "Tasks and notes",
+    };
+
+    /// <summary>The site's address without https://, for the gallery.</summary>
+    public string Site => new Uri(Url).Host;
+
     // Compact styles (need the companion extension). They use page landmarks (role attributes)
     // rather than Google's generated class names, which change often. Checked against the live
     // apps in December 2026.

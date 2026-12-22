@@ -101,6 +101,9 @@ public sealed class EdgeWidgetsConfig
     /// <summary>Look for a newer EdgeWidgets release on GitHub once a day.</summary>
     public bool CheckForUpdates { get; set; } = true;
 
+    /// <summary>The manager's look: "system" (follow Windows), "light" or "dark".</summary>
+    public string Theme { get; set; } = "system";
+
     public List<WidgetDefinition> Widgets { get; set; } = new();
 
     /// <summary>Saved arrangements of widgets you can switch between from the tray.</summary>

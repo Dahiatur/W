@@ -39,6 +39,13 @@ internal static class Program
         using var mutex = new Mutex(true, mutexName, out bool first);
         if (!first)
         {
+            // Starting it again (Start menu, desktop shortcut) opens the running manager's window.
+            if (EventWaitHandle.TryOpenExisting(TrayApp.ShowSignalName(new ConfigStore(configPath).Scope), out var show))
+            {
+                AllowSetForegroundWindow(-1); // ASFW_ANY: let the running manager come to the front
+                using (show) show.Set();
+                return 0;
+            }
             MessageBox.Show("EdgeWidgets is already running (see the tray icon).", "EdgeWidgets",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 1;
@@ -46,6 +53,8 @@ internal static class Program
 
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         ApplicationConfiguration.Initialize();
+        // Light or dark, before any window or menu is created.
+        try { Theme.Apply(new ConfigStore(configPath).Load(out _).Theme); } catch (Exception) { Theme.Apply("system"); }
 
         // Developer aid: render the dialogs to PNG files and exit.
         int snap = Array.IndexOf(args, "--snapshot-ui");
@@ -93,7 +102,14 @@ internal static class Program
             log.Flush();
         };
 
-        using var app = new TrayApp(configPath, showManager: args.Contains("--settings"), log: log, cliLogLevel: cliLogLevel);
+        int snapManager = Array.IndexOf(args, "--snapshot-manager");
+        using var app = new TrayApp(configPath, showManager: args.Contains("--settings") && snapManager < 0, log: log, cliLogLevel: cliLogLevel);
+        if (snapManager >= 0 && snapManager + 1 < args.Length)
+        {
+            // Developer aid: render every section of the manager to PNG files and exit.
+            app.SnapshotManager(Directory.CreateDirectory(args[snapManager + 1]).FullName);
+            return 0;
+        }
         Application.Run(app);
         return 0;
     }
@@ -171,4 +187,7 @@ internal static class Program
         }
         return 0;
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
 }

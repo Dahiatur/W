@@ -129,6 +129,9 @@ public sealed class WidgetHost
         {
             if (_snapshot!.Contains(w.Handle) || WidgetMarker.IsTagged(w.Handle)) continue;
             if (WindowFinder.IsTabbedBrowserWindow(w.Title)) continue; // the user opened a normal window
+            // Edge's bubbles (translate, downloads, sign-in prompts) are owned popups of another
+            // window; an app window never has an owner.
+            if (GetWindow(w.Handle, GW_OWNER) != IntPtr.Zero) continue;
             anyNew ??= w;
             if (title is null || w.Title.Contains(title, StringComparison.OrdinalIgnoreCase))
             {
@@ -171,6 +174,9 @@ public sealed class WidgetHost
     private double Scale => Hwnd == IntPtr.Zero ? Math.Max(1.0, Placement.Dpi / 96.0) : Math.Max(1, GetDpiForWindow(Hwnd)) / 96.0;
 
     private Insets Insets => _insets ?? Scaled(FallbackInsets96);
+
+    /// <summary>The Edge frame around the page (title bar and borders) that the widget clips away.</summary>
+    public Insets ContentInsets => Insets;
 
     private Insets Scaled(Insets i) => ScaleInsets(i, Scale);
 

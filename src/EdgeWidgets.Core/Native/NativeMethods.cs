@@ -9,6 +9,7 @@ public static class NativeMethods
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
     public const int GWLP_HWNDPARENT = -8;
+    public const uint GW_OWNER = 4;
 
     public const long WS_CHILD = 0x40000000L;
     public const long WS_POPUP = 0x80000000L;

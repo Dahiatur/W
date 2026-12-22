@@ -9,7 +9,7 @@ namespace EdgeWidgets.App;
 internal sealed class UpdateDialog : Form
 {
     private readonly ProgressBar _bar = new() { Width = 380, Visible = false, Maximum = 1000 };
-    private readonly Label _state = new() { AutoSize = true, MaximumSize = new Size(380, 0), ForeColor = SystemColors.GrayText };
+    private readonly Label _state = new() { AutoSize = true, MaximumSize = new Size(380, 0), ForeColor = Theme.Muted };
     private readonly Button _update = new() { Text = "Update now", AutoSize = true };
     private readonly CancellationTokenSource _cts = new();
 
@@ -80,7 +80,7 @@ internal sealed class UpdateDialog : Form
         {
             _bar.Visible = false;
             _update.Enabled = true;
-            _state.ForeColor = Color.DarkOrange;
+            _state.ForeColor = Theme.Warn;
             _state.Text = "The update didn't download: " + ex.Message + " You can try again, or use the release page.";
         }
     }

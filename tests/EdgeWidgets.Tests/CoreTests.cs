@@ -948,3 +948,52 @@ public sealed class ZeroThirteenTests
             Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
     }
 }
+
+public sealed class ZeroFourteenTests
+{
+    [Fact]
+    public void Every_preset_has_a_gallery_category_and_site()
+    {
+        var known = new[] { "Calendar", "Tasks and notes", "Mail", "Music" };
+        Assert.All(WidgetPreset.All, p =>
+        {
+            Assert.Contains(p.Category, known);
+            Assert.False(string.IsNullOrEmpty(p.Site));
+            Assert.DoesNotContain("/", p.Site);
+        });
+        Assert.Equal("Mail", WidgetPreset.All.First(p => p.Name == "Gmail").Category);
+        Assert.Equal("Calendar", WidgetPreset.All.First(p => p.Name == "Outlook Calendar").Category);
+        Assert.Equal("Mail", WidgetPreset.All.First(p => p.Name == "Outlook Mail").Category);
+        Assert.Equal("Music", WidgetPreset.All.First(p => p.Name == "YouTube Music").Category);
+    }
+
+    [Fact]
+    public void Theme_defaults_to_system_and_survives_a_save()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ew-theme-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var store = new ConfigStore(Path.Combine(dir, "config.json"));
+            var cfg = new EdgeWidgetsConfig();
+            Assert.Equal("system", cfg.Theme);
+            cfg.Theme = "dark";
+            store.Save(cfg);
+            Assert.Equal("dark", store.Load(out _).Theme);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void An_old_config_without_a_theme_follows_windows()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ew-theme-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "config.json"), "{ \"version\": 1, \"widgets\": [] }");
+            Assert.Equal("system", new ConfigStore(Path.Combine(dir, "config.json")).Load(out _).Theme);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}

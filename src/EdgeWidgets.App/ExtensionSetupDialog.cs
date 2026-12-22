@@ -19,7 +19,7 @@ internal sealed class ExtensionSetupDialog : Form
     private readonly string? _folder;
     private readonly IReadOnlyList<BrowserProfile> _profiles;
     private readonly ComboBox _profile = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-    private readonly Label _stepCount = new() { AutoSize = true, ForeColor = SystemColors.GrayText };
+    private readonly Label _stepCount = new() { AutoSize = true, ForeColor = Theme.Muted };
     private readonly Label _title = new() { AutoSize = true, Font = new Font("Segoe UI", 12f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 8) };
     private readonly Label _body = new() { AutoSize = true, MaximumSize = new Size(340, 0), Margin = new Padding(0, 0, 0, 10) };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(340, 0), Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
@@ -156,7 +156,7 @@ internal sealed class ExtensionSetupDialog : Form
     private Control ProfileList()
     {
         var status = _bridge.ProfileStatus();
-        if (status.Count == 0) return new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Text = "No widgets are shown yet." };
+        if (status.Count == 0) return new Label { AutoSize = true, ForeColor = Theme.Muted, Text = "No widgets are shown yet." };
         var lines = status.Select(s =>
         {
             string n = _profiles.FirstOrDefault(p => p.Directory.Equals(s.Profile, StringComparison.OrdinalIgnoreCase))?.Name ?? s.Profile;
@@ -191,7 +191,7 @@ internal sealed class ExtensionSetupDialog : Form
         if (_step != StepCheck)
         {
             _status.Text = connected ? "\u2713 Already working in this profile." : "";
-            _status.ForeColor = Color.ForestGreen;
+            _status.ForeColor = Theme.Good;
             return;
         }
         if (connected || (!_wasConnected && _bridge.IsConnected && _bridge.ProfileStatus().Count == 0))
@@ -211,7 +211,7 @@ internal sealed class ExtensionSetupDialog : Form
     private void Show(string text, bool ok)
     {
         _status.Text = text;
-        _status.ForeColor = ok ? Color.ForestGreen : Color.DarkOrange;
+        _status.ForeColor = ok ? Theme.Good : Theme.Warn;
     }
 
     private void OpenExtensionsPage()
@@ -283,7 +283,7 @@ internal sealed class ExtensionSetupDialog : Form
                 g.FillRectangle(white, 170, 50, 110, 130); g.DrawRectangle(line, 170, 50, 110, 130);
                 g.DrawString("EdgeWidgets", bold, text, 180, 58);
                 g.DrawString("app", font, text, 180, 74);
-                var c = _step == StepCheck && _done ? Color.ForestGreen : Color.FromArgb(0, 103, 192);
+                var c = _step == StepCheck && _done ? Theme.Good : Color.FromArgb(0, 103, 192);
                 using var link = new Pen(c, 3) { DashStyle = _step == StepCheck && !_done ? DashStyle.Dash : DashStyle.Solid };
                 g.DrawLine(link, 130, 115, 170, 115);
                 using var cb = new SolidBrush(c);
