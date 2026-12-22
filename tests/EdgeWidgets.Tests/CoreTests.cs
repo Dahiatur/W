@@ -939,6 +939,32 @@ public sealed class ZeroThirteenTests
         finally { File.Delete(path); }
     }
 
+    [Theory]
+    [InlineData("https://calendar.google.com/calendar/r/day", true)]
+    [InlineData("https://mail.google.com/mail/#inbox", true)]
+    [InlineData("https://calendar.google.com/calendar/u/1/r/day", false)] // names an account
+    [InlineData("https://outlook.live.com/mail/", false)]
+    [InlineData("builtin:clock", false)]
+    public void New_google_widgets_open_through_the_sign_in_page(string url, bool expected)
+    {
+        Assert.Equal(expected, GoogleSignIn.AppliesTo(url));
+        var w = new WidgetDefinition { Url = url, SignInFirst = true };
+        Assert.Equal(expected, w.LaunchUrl.StartsWith("https://accounts.google.com/"));
+        if (expected) Assert.EndsWith("continue=" + Uri.EscapeDataString(url), w.LaunchUrl);
+        w.SignInFirst = false; // widgets from before, and ones already signed in
+        Assert.Equal(BuiltinWidgets.Resolve(url, w.Id), w.LaunchUrl);
+    }
+
+    [Theory]
+    [InlineData("Sign in - Google Accounts", null, false)]
+    [InlineData("accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fcalendar.google.com%2F", null, false)]
+    [InlineData("Google Calendar - Tuesday, December 22, 2026", null, true)]
+    [InlineData("Google Kalender - Dienstag, 22. Dezember 2026", null, true)]
+    [InlineData("Google Calendar", "https://accounts.google.com/v3/signin", false)] // the address wins
+    [InlineData("anything", "https://calendar.google.com/calendar/u/0/r/day", true)]
+    public void The_app_is_told_apart_from_the_sign_in_page(string title, string? pageUrl, bool expected) =>
+        Assert.Equal(expected, GoogleSignIn.HasArrived("https://calendar.google.com/calendar/r/day", title, pageUrl));
+
     [Fact]
     public void A_preset_style_stays_off_other_sites()
     {

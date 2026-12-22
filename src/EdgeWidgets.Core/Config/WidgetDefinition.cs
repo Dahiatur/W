@@ -84,6 +84,16 @@ public sealed class WidgetDefinition
     }
 
     /// <summary>
+    /// Open the page through Google's sign-in page (see <see cref="GoogleSignIn"/>). Set on new
+    /// Google widgets and cleared once the page itself has shown.
+    /// </summary>
+    public bool SignInFirst { get; set; }
+
+    /// <summary>The address Edge opens for this widget.</summary>
+    [JsonIgnore]
+    public string LaunchUrl => SignInFirst && GoogleSignIn.AppliesTo(Url) ? GoogleSignIn.Address(Url) : BuiltinWidgets.Resolve(Url, Id);
+
+    /// <summary>
     /// Extra CSS for the page, such as rules that hide a sidebar in a narrow widget. Needs the
     /// companion extension. Applies to the widget only, never to normal tabs.
     /// </summary>

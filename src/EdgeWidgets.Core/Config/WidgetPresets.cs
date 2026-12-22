@@ -154,5 +154,6 @@ public sealed record WidgetPreset(string Name, string Url, string TitleMatch, in
         Height = (int)(Height * scale),
         Zoom = Zoom,
         Css = Css,
+        SignInFirst = GoogleSignIn.AppliesTo(Url),
     };
 }

@@ -236,6 +236,10 @@ internal sealed class CompanionBridge : IDisposable
         if (def is not null) link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.CssFor(PageUrl(link)), def.Look));
     }
 
+    /// <summary>True if the extension reports the widget's tab as still loading.</summary>
+    public bool IsLoading(string widgetId) =>
+        _map.TryGetValue(widgetId, out var link) && link.Conn.Tabs.FirstOrDefault(t => t.TabId == link.TabId) is { Status: not "complete" };
+
     /// <summary>The address the widget's tab shows now, once loaded, if the extension reported it.</summary>
     public string? CurrentUrl(string widgetId) =>
         _map.TryGetValue(widgetId, out var link) && link.Conn.Tabs.FirstOrDefault(t => t.TabId == link.TabId) is { Status: "complete" } tab

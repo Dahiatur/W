@@ -91,7 +91,7 @@ public sealed class WidgetHost
     {
         _snapshot = _finder.Snapshot();
         var t = EffectiveTargetRect;
-        var req = new AppWindowRequest(Definition.Id, BuiltinWidgets.Resolve(Definition.Url, Definition.Id), Definition.EdgeProfile,
+        var req = new AppWindowRequest(Definition.Id, Definition.LaunchUrl, Definition.EdgeProfile,
             t.Left, t.Top, t.Width, t.Height);
         _log(LogLevel.Info, $"launching: {_launcher.BuildArguments(req)}");
         try
@@ -133,7 +133,8 @@ public sealed class WidgetHost
             // window; an app window never has an owner.
             if (GetWindow(w.Handle, GW_OWNER) != IntPtr.Zero) continue;
             anyNew ??= w;
-            if (title is null || w.Title.Contains(title, StringComparison.OrdinalIgnoreCase))
+            if (title is null || w.Title.Contains(title, StringComparison.OrdinalIgnoreCase) ||
+                (Definition.SignInFirst && w.Title.Contains("Google", StringComparison.OrdinalIgnoreCase))) // the sign-in page
             {
                 Attach(w.Handle);
                 return;

@@ -104,7 +104,7 @@ internal sealed class TrayApp : ApplicationContext
         _tick = new System.Windows.Forms.Timer { Interval = 1000 };
         _tick.Tick += (_, _) =>
         {
-            try { _supervisor.Tick(); ApplyPendingZoom(); }
+            try { _supervisor.Tick(); CheckSignedIn(); ApplyPendingZoom(); }
             catch (Exception ex) { _log.Error("Supervisor tick error", ex); }
         };
         _tick.Start();
@@ -717,6 +717,8 @@ internal sealed class TrayApp : ApplicationContext
         w.Y = Math.Min(Math.Max(wa.Top, wa.Bottom - w.Height), wa.Top + margin + offset);
         w.Monitor = mon.DeviceName;
         w.MonitorDpi = mon.Dpi;
+        // A page sent by the extension is one the person is signed in to already.
+        w.SignInFirst = !fromExtension && GoogleSignIn.AppliesTo(w.Url);
         Config.Widgets.Add(w);
         Log($"added widget {w.Id} {w.Url} on {mon.DeviceName} ({mon.Dpi} dpi)");
         Commit();
@@ -734,6 +736,21 @@ internal sealed class TrayApp : ApplicationContext
         return pid == (uint)Environment.ProcessId;
     }
 
+    /// <summary>Notices when a new Google widget has got past the sign-in page, and sets its zoom then.</summary>
+    private void CheckSignedIn()
+    {
+        foreach (var w in Config.Widgets.Where(w => w.SignInFirst).ToList())
+        {
+            if (_supervisor.Get(w.Id) is not { State: WidgetState.Running } host || _bridge.IsLoading(w.Id)) continue;
+            if (!GoogleSignIn.HasArrived(w.Url, TitleOf(host.Hwnd), _bridge.CurrentUrl(w.Id))) continue;
+            w.SignInFirst = false;
+            Log($"widget {w.Id}: signed in, showing its own page");
+            Save(Config);
+            host.Update(w);
+            if (Math.Abs(w.Zoom - 1.0) > 0.001) _pendingZoom.Add(w.Id);
+        }
+    }
+
     private void ApplyPendingZoom()
     {
         foreach (var id in _pendingZoom.ToList())
@@ -741,6 +758,8 @@ internal sealed class TrayApp : ApplicationContext
             var host = _supervisor.Get(id);
             if (host is null) { _pendingZoom.Remove(id); continue; }
             if (host.State != WidgetState.Running || host.RunningFor < TimeSpan.FromSeconds(3)) continue;
+            // Edge keeps zoom per site, so setting it on the sign-in page would miss the widget's own page.
+            if (host.Definition.SignInFirst && !_bridge.IsLinked(id)) continue;
             if (_bridge.IsLinked(id)) { _bridge.Rematch(); _pendingZoom.Remove(id); continue; }
             // With the extension running, wait for it to report the new tab rather than using the
             // keyboard, which would also change the zoom of normal tabs of that site.
