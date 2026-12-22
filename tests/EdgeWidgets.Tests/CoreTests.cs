@@ -733,6 +733,16 @@ public sealed class LayoutAndBackupTests : IDisposable
 
 public sealed class PresetLookupTests
 {
+    [Fact]
+    public void Shipped_extension_version_is_readable_and_matches_the_app()
+    {
+        string? folder = EdgeWidgets.Core.Bridge.BridgeRegistration.FindExtensionFolder(AppContext.BaseDirectory);
+        string? version = EdgeWidgets.Core.Bridge.BridgeRegistration.ReadExtensionVersion(folder);
+        Assert.NotNull(version);
+        Assert.Null(EdgeWidgets.Core.Bridge.BridgeRegistration.ReadExtensionVersion(Path.GetTempPath()));
+        Assert.Matches(@"^\d+\.\d+\.\d+$", version!);
+    }
+
     [Theory]
     [InlineData("https://calendar.google.com/calendar/u/0/r/week", "Google Calendar (week)")]
     [InlineData("https://calendar.google.com/calendar/u/0/r", "Google Calendar (day)")]
@@ -744,7 +754,7 @@ public sealed class PresetLookupTests
     [Fact]
     public void Google_presets_carry_compact_styles_on_landmarks()
     {
-        foreach (var url in new[] { "https://calendar.google.com/calendar/r/day", "https://keep.google.com/", "https://mail.google.com/mail/#inbox" })
+        foreach (var url in new[] { "https://calendar.google.com/calendar/r/day", "https://tasks.google.com/tasks/", "https://keep.google.com/", "https://mail.google.com/mail/#inbox" })
             Assert.Contains("header[role=\"banner\"]", WidgetPreset.ForUrl(url)!.Css);
         Assert.Equal(WidgetPresets_Css("Gmail"), WidgetPreset.ForUrl("https://mail.google.com/")!.ToDefinition(0, 0, 1).Css);
     }

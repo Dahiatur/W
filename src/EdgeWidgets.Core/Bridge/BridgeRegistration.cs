@@ -51,6 +51,18 @@ public static class BridgeRegistration
     }
 
     /// <summary>The folder holding the unpacked extension next to the exe, or in the repo for dev builds.</summary>
+    /// <summary>The version in the extension folder's manifest.json, or null.</summary>
+    public static string? ReadExtensionVersion(string? folder)
+    {
+        if (folder is null) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "manifest.json")));
+            return doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return null; }
+    }
+
     public static string? FindExtensionFolder(string exeDir)
     {
         string installed = Path.Combine(exeDir, "extension");

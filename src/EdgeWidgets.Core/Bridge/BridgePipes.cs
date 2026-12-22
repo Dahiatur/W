@@ -103,6 +103,11 @@ public sealed class BridgeConnection
     public int Id { get; }
     public List<BridgeTab> Tabs { get; set; } = new();
 
+    /// <summary>The extension's version from its "hello" (null for extensions older than 0.11).</summary>
+    public string? Version { get; set; }
+
+    public DateTime ConnectedUtc { get; } = DateTime.UtcNow;
+
     public bool Send(BridgeMessage msg)
     {
         try

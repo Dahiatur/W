@@ -106,9 +106,11 @@ also applies to normal tabs of that site in the same profile.
   before. If you zoomed a widget before installing it, press Ctrl+0 in a normal tab of that site once to
   reset Edge's remembered zoom there. After updating EdgeWidgets, click **Reload** on the extension in
   `edge://extensions` (or restart Edge) so Edge picks up the new extension files.
-- **Compact styles (needs the extension).** The Google Calendar, Keep and Gmail presets come with CSS
-  that hides Google's top bar (and, in Calendar, the Create button; in Gmail, the folder list) so the
-  widget shows only your events, notes or mail. For an existing widget, open **Edit...** and click
+- **Compact styles (needs the extension).** The Google Calendar, Tasks, Keep and Gmail presets come
+  with CSS that hides Google's top bar (and, in Calendar, the Create button; in Tasks, the sidebar of
+  lists; in Gmail, the folder list, with each message shown as a two-line card) so the widget shows
+  only your events, tasks, notes or mail. After an update EdgeWidgets tells you (tray and a
+  notification) when Edge still runs an older copy of the extension and needs a Reload. For an existing widget, open **Edit...** and click
   **Use the compact style for this site**. The styles target page landmarks rather than Google's
   generated class names, so they survive most redesigns; if Google changes something, clear the
   Custom CSS box to get the normal page back.

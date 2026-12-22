@@ -85,7 +85,12 @@ internal sealed class ExtensionSetupDialog : Form
 
     private void UpdateStatus()
     {
-        if (_bridge.IsConnected)
+        if (_bridge.OutdatedVersion is { } old)
+        {
+            _status.Text = $"Edge is running an older copy ({old}). Open Edge extensions and click Reload on EdgeWidgets companion.";
+            _status.ForeColor = Color.DarkOrange;
+        }
+        else if (_bridge.IsConnected)
         {
             _status.Text = $"Connected. {_bridge.LinkedCount} widget(s) linked.";
             _status.ForeColor = Color.ForestGreen;

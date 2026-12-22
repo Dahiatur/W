@@ -28,10 +28,11 @@ Out of scope for now: cross-platform, cloud sync, marketplace, other browsers (t
 | M7 | Releases: tag `v*.*.*` triggers .github/workflows/release.yml (tests, both installers, GitHub release). Daily update check (`checkForUpdates`) against the latest release; tray links to the release page, never auto-installs | Done (v0.7.0 released) |
 | M8 | Companion Edge extension (`extension/`, MV3) + native messaging bridge: per-tab zoom, per-widget `css`, background reload, `refreshMinutes`; tray setup guide | Done (v0.8.0 released) |
 | M9 | Self-recovery: background reload of linked widgets 15 s after resume (`PowerModeChanged`); extension retries widget tabs that hit a load error when `online` fires or on the 1-minute alarm; status and extension row in the settings window | Done (v0.9.0 released) |
-| M10 | Compact styles: `WidgetPreset.Css` for Calendar/Keep/Gmail on landmark selectors; "Use the compact style" link in the widget dialog. Extension `outline` command lists a page's landmarks (no text) for writing styles | Done (pending owner review) |
-| M11 | Extension toolbar button / page menu "Add this page as an EdgeWidgets widget" -> `addWidget` message -> prefilled add dialog (profile learned from widgets linked on the same connection, preset by `WidgetPreset.ForUrl`) | Done (pending owner review) |
-| M12 | Layouts: `layouts`/`activeLayout` in config, `SavedLayout` capture/apply, tray Layouts menu | Done (pending owner review) |
-| M13 | Backup/restore to a JSON file (`ConfigBackup`), tray Advanced menu | Done (pending owner review) |
+| M10 | Compact styles: `WidgetPreset.Css` for Calendar/Keep/Gmail on landmark selectors; "Use the compact style" link in the widget dialog. Extension `outline` command lists a page's landmarks (no text) for writing styles | Done (v0.10.0 released) |
+| M11 | Extension toolbar button / page menu "Add this page as an EdgeWidgets widget" -> `addWidget` message -> prefilled add dialog (profile learned from widgets linked on the same connection, preset by `WidgetPreset.ForUrl`) | Done (v0.10.0 released) |
+| M12 | Layouts: `layouts`/`activeLayout` in config, `SavedLayout` capture/apply, tray Layouts menu | Done (v0.10.0 released) |
+| M13 | Backup/restore to a JSON file (`ConfigBackup`), tray Advanced menu | Done (v0.10.0 released) |
+| M14 | Extension "hello" with its version; tray/balloon when Edge runs an older copy than the one installed. Tasks compact style (sidebar via `:has`), Gmail rows as two-line cards. Outline also lists tall layout blocks | Done (pending owner review) |
 
 ### M5 status & future ideas
 

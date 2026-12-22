@@ -84,6 +84,8 @@ public sealed class BridgeMessage
     /// <summary>"addWidget": the page the user asked to turn into a widget.</summary>
     public string? Url { get; set; }
     public string? Title { get; set; }
+    /// <summary>"hello": the extension's version.</summary>
+    public string? Version { get; set; }
 
     public static readonly JsonSerializerOptions Json = new()
     {

@@ -53,6 +53,28 @@ internal sealed class CompanionBridge : IDisposable
 
     public bool IsLinked(string widgetId) => _map.ContainsKey(widgetId);
 
+    /// <summary>The extension version shipped with this app (from extension\manifest.json).</summary>
+    public string? ExpectedVersion { get; } = BridgeRegistration.ReadExtensionVersion(
+        BridgeRegistration.FindExtensionFolder(AppContext.BaseDirectory));
+
+    /// <summary>
+    /// The version Edge is running if it differs from the one installed with the app (Edge keeps
+    /// running the old code of an unpacked extension until it's reloaded), else null.
+    /// </summary>
+    public string? OutdatedVersion
+    {
+        get
+        {
+            if (ExpectedVersion is null) return null;
+            foreach (var c in _server.Connections)
+            {
+                if (c.Version is null && DateTime.UtcNow - c.ConnectedUtc < TimeSpan.FromSeconds(5)) continue; // hello not here yet
+                if (c.Version != ExpectedVersion) return c.Version ?? "older";
+            }
+            return null;
+        }
+    }
+
     /// <summary>The extension's "Add as widget" button: url, page title, and the Edge profile
     /// that sent it if known (learned from widgets already linked through the same connection).</summary>
     public event Action<string, string, string?>? AddWidgetRequested;
@@ -73,7 +95,12 @@ internal sealed class CompanionBridge : IDisposable
 
     private void OnMessage(BridgeConnection conn, BridgeMessage msg)
     {
-        if (msg.Type == "tabs" && msg.Tabs is not null)
+        if (msg.Type == "hello")
+        {
+            conn.Version = msg.Version;
+            _log.Info($"companion extension {msg.Version} (installed with the app: {ExpectedVersion ?? "unknown"})");
+        }
+        else if (msg.Type == "tabs" && msg.Tabs is not null)
         {
             conn.Tabs = msg.Tabs;
             Rematch();

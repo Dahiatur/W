@@ -21,6 +21,8 @@ function connect() {
     return;
   }
   port.onMessage.addListener(onHostMessage);
+  // Lets the app notice when Edge is still running an older copy of this extension.
+  send({ type: "hello", version: chrome.runtime.getManifest().version });
   port.onDisconnect.addListener(() => {
     // Read lastError so Edge doesn't log it as unchecked; the alarm reconnects later.
     void chrome.runtime.lastError;
@@ -58,7 +60,7 @@ async function onHostMessage(msg) {
     switch (msg.type) {
       case "apply": await apply(msg); break;
       case "reload": await chrome.tabs.reload(msg.tabId); break;
-      case "report": await report(); break;
+      case "report": send({ type: "hello", version: chrome.runtime.getManifest().version }); await report(); break;
       case "outline": send({ type: "outline", requestId: msg.requestId, tabId: msg.tabId, items: await outline(msg.tabId) }); return;
     }
     if (msg.requestId) send({ type: "done", requestId: msg.requestId, ok: true });
@@ -90,6 +92,19 @@ async function outline(tabId) {
         });
         if (out.length >= 120) break;
       }
+      // Large layout blocks (side lists, columns) that have no landmark role: tall boxes only.
+      const blocks = [];
+      for (const el of document.querySelectorAll("body *")) {
+        const b = el.getBoundingClientRect();
+        if (b.height < innerHeight * 0.6 || b.width < 40 || b.width > innerWidth * 0.95) continue;
+        const d = depthOf(el);
+        if (d > 16) continue;
+        blocks.push({ depth: d, tag: el.tagName.toLowerCase(), id: el.id || "", role: el.getAttribute("role") || "",
+          label: (el.getAttribute("aria-label") || "").slice(0, 40), cls: [...el.classList].slice(0, 4).join(" "),
+          x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) });
+        if (blocks.length >= 80) break;
+      }
+      out.push(...blocks.map((b) => ({ ...b, block: true })));
       return { url: location.origin + location.pathname, vw: innerWidth, vh: innerHeight, items: out };
     },
   });

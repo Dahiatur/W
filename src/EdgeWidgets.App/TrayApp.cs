@@ -62,6 +62,7 @@ internal sealed class TrayApp : ApplicationContext
         _supervisor = new WidgetSupervisor(launcher, _store.Scope, (lvl, m) => _log.Write(lvl, m));
         _bridge = new CompanionBridge(_store.Scope, _supervisor, () => Config, _log);
         _bridge.AddWidgetRequested += AddFromExtension;
+        StartExtensionVersionCheck();
 
         _menu.Opening += (_, _) => BuildMenu();
         BuildMenu();
@@ -161,7 +162,11 @@ internal sealed class TrayApp : ApplicationContext
         };
         ApplyHotkey();
         StartUpdateChecks();
-        _tray.BalloonTipClicked += (_, _) => OfferUpdate();
+        _tray.BalloonTipClicked += (_, _) =>
+        {
+            if (_balloonIsExtension) ShowExtensionSetup();
+            else OfferUpdate();
+        };
         _supervisor.Tick();
 
         if (showManager || Config.Widgets.Count == 0) ShowManager();
@@ -181,6 +186,28 @@ internal sealed class TrayApp : ApplicationContext
     private string? _notifiedTag;
 
     /// <summary>First check a minute after start, then once a day.</summary>
+    private System.Windows.Forms.Timer? _extensionCheck;
+    private string? _extensionWarned;
+    private bool _balloonIsExtension;
+
+    /// <summary>Tells the user once when Edge still runs an older copy of the extension.</summary>
+    private void StartExtensionVersionCheck()
+    {
+        _extensionCheck = new System.Windows.Forms.Timer { Interval = 15_000 };
+        _extensionCheck.Tick += (_, _) =>
+        {
+            var old = _bridge.OutdatedVersion;
+            if (old is null || old == _extensionWarned) return;
+            _extensionWarned = old;
+            _log.Warn($"Edge is running companion extension {old}; {_bridge.ExpectedVersion} is installed");
+            _balloonIsExtension = true;
+            _tray.ShowBalloonTip(8000, "Reload the EdgeWidgets extension",
+                "EdgeWidgets was updated, but Edge still runs the old extension. In edge://extensions, click Reload on EdgeWidgets companion.",
+                ToolTipIcon.Info);
+        };
+        _extensionCheck.Start();
+    }
+
     private void StartUpdateChecks()
     {
         _updateTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
@@ -210,7 +237,8 @@ internal sealed class TrayApp : ApplicationContext
             else if (_notifiedTag != _available.Tag)
             {
                 _notifiedTag = _available.Tag;
-                _tray.ShowBalloonTip(8000, "EdgeWidgets update",
+                _balloonIsExtension = false;
+            _tray.ShowBalloonTip(8000, "EdgeWidgets update",
                     $"Version {_available.Version} is available. Open the tray menu to download it.", ToolTipIcon.Info);
             }
         }
@@ -575,7 +603,9 @@ internal sealed class TrayApp : ApplicationContext
 
     public void ShowExtensionSetup() => ExtensionSetupDialog.ShowFor(_bridge);
 
-    public string ExtensionStatus => _bridge.IsConnected
+    public string ExtensionStatus => _bridge.OutdatedVersion is { } old
+        ? $"Edge extension: {old} is running, click Reload on it in edge://extensions"
+        : _bridge.IsConnected
         ? $"Edge extension: connected, {_bridge.LinkedCount} widget(s) linked"
         : "Edge extension: not set up (optional)";
 
@@ -695,8 +725,14 @@ internal sealed class TrayApp : ApplicationContext
         _menu.Items.Add(peekText, null, (_, _) => _supervisor.Peek());
         _menu.Items.Add(BuildLayoutsMenu());
         _menu.Items.Add("Settings...", null, (_, _) => ShowManager());
-        string ext = _bridge.IsConnected ? $"Edge extension: connected ({_bridge.LinkedCount} linked)" : "Set up Edge extension...";
-        _menu.Items.Add(ext, null, (_, _) => ShowExtensionSetup());
+        if (_bridge.OutdatedVersion is { } old)
+            _menu.Items.Add(new ToolStripMenuItem($"Edge extension needs a Reload ({old} running, {_bridge.ExpectedVersion} installed)...", null, (_, _) => ShowExtensionSetup())
+            { Font = new Font(_menu.Font, FontStyle.Bold) });
+        else
+        {
+            string ext = _bridge.IsConnected ? $"Edge extension: connected ({_bridge.LinkedCount} linked)" : "Set up Edge extension...";
+            _menu.Items.Add(ext, null, (_, _) => ShowExtensionSetup());
+        }
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => SetAutostart(!Autostart.IsEnabled))
             { Checked = Autostart.IsEnabled });
         _menu.Items.Add(new ToolStripSeparator());
@@ -773,6 +809,7 @@ internal sealed class TrayApp : ApplicationContext
             _updateTimer?.Dispose();
             _bridge.Dispose();
             _resumeDelay.Dispose();
+            _extensionCheck?.Dispose();
             _clipTick.Dispose();
             _reloadDebounce.Dispose();
             _displayDebounce.Dispose();

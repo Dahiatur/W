@@ -13,11 +13,27 @@ public sealed record WidgetPreset(string Name, string Url, string TitleMatch, in
         "header[role=\"banner\"] { display: none !important; }\n" +
         "[aria-label=\"Create\"], [aria-label=\"Show side panel\"], [aria-label=\"Hide side panel\"] { display: none !important; }\n";
 
+    /// <summary>Tasks: hides the Google bar and the sidebar of lists, so your lists fill the widget.</summary>
+    public const string TasksCss =
+        "header[role=\"banner\"] { display: none !important; }\n" +
+        "div[role=\"navigation\"][aria-label=\"Sidebar\"], div:has(> div > div[role=\"navigation\"][aria-label=\"Sidebar\"]) { display: none !important; }\n";
+
     /// <summary>Keep: hides the Google bar (search, settings, account).</summary>
     public const string KeepCss = "header[role=\"banner\"] { display: none !important; }\n";
 
-    /// <summary>Gmail: hides the Google bar and the folder list so the message list fills the widget.</summary>
-    public const string GmailCss = "header[role=\"banner\"], div[role=\"navigation\"] { display: none !important; }\n";
+    /// <summary>Gmail: hides the Google bar and the folder list, stretches the message list to the widget,
+    /// and shows each message as a two-line card (sender and date, then subject). Gmail's row classes
+    /// (zA, yX, a4W, xW) have been stable for years; the rest uses landmarks.</summary>
+    public const string GmailCss =
+        "header[role=\"banner\"], div[role=\"navigation\"] { display: none !important; }\n" +
+        "div[role=\"main\"] { width: 100vw !important; max-width: 100vw !important; height: 100vh !important; }\n" +
+        "div[role=\"main\"] table { width: 100% !important; min-width: 0 !important; table-layout: fixed !important; }\n" +
+        "div[role=\"main\"] table colgroup { display: none !important; }\n" +
+        "tr.zA { display: grid !important; width: 100% !important; box-sizing: border-box !important; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: \"from date\" \"subj subj\"; height: auto !important; padding: 6px 12px !important; }\n" +
+        "tr.zA > td { display: none !important; }\n" +
+        "tr.zA > td.yX { display: block !important; grid-area: from; width: auto !important; max-width: none !important; padding: 0 !important; overflow: hidden !important; }\n" +
+        "tr.zA > td.a4W { display: block !important; grid-area: subj; width: auto !important; padding: 0 !important; overflow: hidden !important; white-space: nowrap !important; text-overflow: ellipsis !important; }\n" +
+        "tr.zA > td.xW { display: block !important; grid-area: date; width: auto !important; padding: 0 0 0 8px !important; }\n";
 
     /// <summary>Sizes are logical pixels (scaled by DPI when the widget is created).</summary>
     public static readonly IReadOnlyList<WidgetPreset> All = new[]
@@ -26,7 +42,7 @@ public sealed record WidgetPreset(string Name, string Url, string TitleMatch, in
         new WidgetPreset("Google Calendar (schedule)", "https://calendar.google.com/calendar/r/agenda", "Calendar", 400, 540, 0.8, CalendarCss),
         new WidgetPreset("Google Calendar (week)", "https://calendar.google.com/calendar/r/week", "Calendar", 680, 520, 0.75, CalendarCss),
         new WidgetPreset("Google Calendar (month)", "https://calendar.google.com/calendar/r/month", "Calendar", 560, 480, 0.75, CalendarCss),
-        new WidgetPreset("Google Tasks", "https://tasks.google.com/", "Tasks", 380, 560, 1.0),
+        new WidgetPreset("Google Tasks", "https://tasks.google.com/", "Tasks", 380, 560, 1.0, TasksCss),
         new WidgetPreset("Google Keep", "https://keep.google.com/", "Keep", 420, 560, 0.8, KeepCss),
         new WidgetPreset("Gmail", "https://mail.google.com/mail/#inbox", "Gmail", 480, 600, 0.8, GmailCss),
         new WidgetPreset("Outlook Mail", "https://outlook.live.com/mail/", "Outlook", 480, 600, 0.8),
