@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using EdgeWidgets.Core.Config;
@@ -16,7 +16,7 @@ internal sealed class MainWindow : Form
 {
     public const string WidgetsPage = "Widgets";
     public static IReadOnlyList<string> AllPages => Pages;
-    private static readonly string[] Pages = { WidgetsPage, "Layouts", "General", "Appearance", "Shortcuts", "Extension", "Backup and updates", "About" };
+    private static readonly string[] Pages = { WidgetsPage, "Layouts", "General", "Appearance", "Shortcuts", "Extension", "Backup and updates", "Help", "About" };
 
     private readonly TrayApp _app;
     private readonly Panel _sidebar = new() { Dock = DockStyle.Left, Width = 200, Padding = new Padding(8, 12, 8, 8) };
@@ -69,8 +69,8 @@ internal sealed class MainWindow : Form
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        // Ctrl+1..8 jump between sections.
-        if (e.Control && e.KeyCode is >= Keys.D1 and <= Keys.D8)
+        // Ctrl+1..9 jump between sections.
+        if (e.Control && e.KeyCode is >= Keys.D1 and <= Keys.D9)
         {
             ShowPage(Pages[e.KeyCode - Keys.D1]);
             e.Handled = true;
@@ -114,6 +114,7 @@ internal sealed class MainWindow : Form
             "Extension" => ExtensionPage(),
             "Backup and updates" => BackupPage(),
             "About" => AboutPage(),
+            "Help" => HelpPage(),
             _ => WidgetsPageControl(),
         };
         page.Dock = DockStyle.Fill;
@@ -280,6 +281,7 @@ internal sealed class MainWindow : Form
             edit.Click += (_, _) => app.EditWidget(id, owner);
             var more = new Button { Text = "\u2026", Width = 36, Height = 27, AccessibleName = "More actions", Margin = new Padding(0, 3, 0, 3) };
             var menu = new ContextMenuStrip();
+            menu.Items.Add(new ToolStripMenuItem("Go back to its page", null, (_, _) => app.GoHome(id)) { Enabled = w.Enabled });
             menu.Items.Add("Duplicate", null, (_, _) => app.DuplicateWidget(id));
             menu.Items.Add(new ToolStripMenuItem("Move earlier", null, (_, _) => app.MoveWidget(id, -1)) { Enabled = index > 0 });
             menu.Items.Add(new ToolStripMenuItem("Move later", null, (_, _) => app.MoveWidget(id, +1)) { Enabled = index < count - 1 });
@@ -410,6 +412,8 @@ internal sealed class MainWindow : Form
         col.Controls.Add(Toggle("Start EdgeWidgets when I sign in to Windows", Autostart.IsEnabled, _app.SetAutostart));
         col.Controls.Add(Toggle("Close the widget windows when I quit EdgeWidgets", cfg.CloseWidgetsOnExit, _app.SetCloseWidgetsOnExit));
         col.Controls.Add(Para("When this is off, widgets stay on the desktop after Quit and are picked up again at the next start."));
+        col.Controls.Add(Toggle("Show a small menu button on a widget when the mouse is over it", cfg.HoverButton, _app.SetHoverButton));
+        col.Controls.Add(Para("The button opens Refresh, Go back to its page, Edit and Hide. Widgets still can't be moved by accident."));
         return col;
     }
 
@@ -463,7 +467,7 @@ internal sealed class MainWindow : Form
         col.Controls.Add(Para("Drag a widget to move it and its edges to resize it; it snaps to screen edges and other widgets. " +
                               "Finish from the tray menu or the Widgets section."));
         col.Controls.Add(Heading("In this window"));
-        col.Controls.Add(Para("Ctrl+1 to Ctrl+8 jump between sections."));
+        col.Controls.Add(Para("Ctrl+1 to Ctrl+9 jump between sections."));
         return col;
     }
 
@@ -524,6 +528,30 @@ internal sealed class MainWindow : Form
         col.Controls.Add(Row(new Label { Text = "Log detail", AutoSize = true, Margin = new Padding(0, 6, 12, 0) }, level));
         if (_app.LogLevelFromCommandLine) col.Controls.Add(Para("A --log-level option was given at start; it wins until the next start."));
         col.Controls.Add(Row(Link("Open log folder", _app.OpenLogFolder), Link("Open config file", _app.OpenConfigFile)));
+        return col;
+    }
+
+    // ---------- Help ----------
+
+    private Control HelpPage()
+    {
+        var col = Column();
+        col.Controls.Add(Title("Help"));
+        col.Controls.Add(Heading("Shortcuts"));
+        string peek = Hotkey.TryParse(_app.Config.PeekHotkey, out var hk, out _) ? hk.ToString() : "none";
+        col.Controls.Add(Para(
+            $"{peek}: show widgets on top of your windows, press again to send them back\n" +
+            "Edit layout: drag to move, drag an edge to resize, Alt while dragging to skip snapping\n" +
+            "Edit layout: arrow keys nudge (Shift for 10 px, Ctrl to resize), Ctrl+Z undo, Ctrl+Y redo, Enter or Esc to finish\n" +
+            "This window: Ctrl+1 to Ctrl+9 jump between sections"));
+        col.Controls.Add(Heading("Common fixes"));
+        col.Controls.Add(Para(
+            "A widget shows a sign-in page: click into it and sign in once. It uses your Edge profile, so the sign-in stays.\n\n" +
+            "A widget is blank or says it's offline: click Refresh on its card. Widgets also reload by themselves when the network is back (with the extension).\n\n" +
+            "Zoom also changed normal tabs of the site, or the compact style doesn't show: set up the extension in the Extension section.\n\n" +
+            "A widget is in the wrong place after changing monitors: use Edit layout, or Tidy up in its toolbar.\n\n" +
+            "Something else: open the log folder from Backup and updates, and report the problem from About.", 600));
+        col.Controls.Add(Row(Link("Open the README on GitHub", () => OpenUrl($"https://github.com/{EdgeWidgets.Core.Updates.UpdateChecker.Repository}#readme"))));
         return col;
     }
 

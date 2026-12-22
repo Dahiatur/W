@@ -121,6 +121,7 @@ public sealed class BridgeMessage
         new() { Type = "apply", TabId = tabId, Zoom = zoom, Css = css ?? "" };
 
     public static BridgeMessage Reload(int tabId) => new() { Type = "reload", TabId = tabId };
+    public static BridgeMessage Navigate(int tabId, string url) => new() { Type = "navigate", TabId = tabId, Url = url };
 }
 
 /// <summary>

@@ -194,6 +194,28 @@ internal sealed class CompanionBridge : IDisposable
         }
     }
 
+    /// <summary>Sends the widget's current zoom and CSS to its tab now (live preview while editing).</summary>
+    public void ApplyNow(string widgetId)
+    {
+        if (!_map.TryGetValue(widgetId, out var link)) return;
+        var def = _supervisor.Get(widgetId)?.Definition;
+        if (def is not null) link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.Css));
+    }
+
+    /// <summary>The address the widget's tab shows now, once loaded, if the extension reported it.</summary>
+    public string? CurrentUrl(string widgetId) =>
+        _map.TryGetValue(widgetId, out var link) && link.Conn.Tabs.FirstOrDefault(t => t.TabId == link.TabId) is { Status: "complete" } tab
+            ? tab.Url : null;
+
+    /// <summary>Opens the widget's own page again in its tab, in the background. False if it isn't linked.</summary>
+    public bool TryNavigate(string widgetId, string url)
+    {
+        if (!_map.TryGetValue(widgetId, out var link)) return false;
+        if (!link.Conn.Send(BridgeMessage.Navigate(link.TabId, url))) return false;
+        _log.Info($"[{widgetId}] back to its page");
+        return true;
+    }
+
     /// <summary>Reloads the widget's tab in the background. False if it isn't linked.</summary>
     public bool TryReload(string widgetId)
     {

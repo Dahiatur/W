@@ -22,6 +22,14 @@ internal sealed class WidgetEditorDialog : Form
     private readonly NumericUpDown _corners = new() { Minimum = 0, Maximum = 64, Width = 80 };
     private readonly CheckBox _enabled = new() { Text = "Show this widget", AutoSize = true };
     private readonly NumericUpDown _refresh = new() { Minimum = 0, Maximum = 1440, Width = 80 };
+    private readonly NumericUpDown _home = new() { Minimum = 0, Maximum = 1440, Width = 80 };
+    private readonly System.Windows.Forms.Timer _previewTimer = new() { Interval = 250 };
+
+    /// <summary>
+    /// For an existing widget: raised (shortly after a change) with the look being edited, so
+    /// zoom, opacity, corners and CSS can be shown on the real widget before Save.
+    /// </summary>
+    public event Action<WidgetDefinition>? PreviewChanged;
     private readonly TextBox _css = new()
     {
         Dock = DockStyle.Fill, Multiline = true, Height = 72, ScrollBars = ScrollBars.Vertical,
@@ -110,6 +118,10 @@ internal sealed class WidgetEditorDialog : Form
         refreshRow.Controls.Add(_refresh);
         refreshRow.Controls.Add(new Label { Text = "minutes (0 = never)", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
         Row("Refresh every", refreshRow);
+        var homeRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
+        homeRow.Controls.Add(_home);
+        homeRow.Controls.Add(new Label { Text = "idle minutes on another page (0 = never)", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
+        Row("Go back to its page", homeRow);
         Row("Custom CSS", _css);
         var compact = new LinkLabel { Text = "Use the compact style for this site", AutoSize = true, Margin = new Padding(0, 2, 0, 4) };
         compact.LinkClicked += (_, _) =>
@@ -129,7 +141,8 @@ internal sealed class WidgetEditorDialog : Form
         var hint = new Label
         {
             AutoSize = true, MaximumSize = new Size(480, 0), ForeColor = Theme.Muted,
-            Text = "Auto refresh and custom CSS need the EdgeWidgets companion extension (tray > Edge extension). " +
+            Text = (isNew ? "" : "Zoom, opacity, corners and CSS show on the widget as you change them; Cancel puts them back. ") +
+                   "Auto refresh, going back to its page and custom CSS need the EdgeWidgets companion extension (Extension in the manager). " +
                    "With it, zoom applies to this widget only. Without it, Edge remembers zoom per website, so it also " +
                    "changes normal tabs of that site. Position and size are set in Edit layout mode.",
         };
@@ -156,6 +169,21 @@ internal sealed class WidgetEditorDialog : Form
         _corners.Value = Math.Clamp(_def.CornerRadius, 0, 64);
         _enabled.Checked = _def.Enabled;
         _refresh.Value = Math.Clamp(_def.RefreshMinutes, 0, 1440);
+        _home.Value = Math.Clamp(_def.HomeAfterMinutes, 0, 1440);
+
+        if (!isNew)
+        {
+            _previewTimer.Tick += (_, _) =>
+            {
+                _previewTimer.Stop();
+                PreviewChanged?.Invoke(CurrentLook());
+            };
+            void Changed() { _previewTimer.Stop(); _previewTimer.Start(); }
+            _zoom.SelectedIndexChanged += (_, _) => Changed();
+            _opacity.ValueChanged += (_, _) => Changed();
+            _corners.ValueChanged += (_, _) => Changed();
+            _css.TextChanged += (_, _) => Changed();
+        }
         _css.Text = _def.Css.Replace("\r\n", "\n").Replace("\n", "\r\n");
 
         // Tidy the address when leaving the box, and fill in a name if none was typed yet.
@@ -190,8 +218,26 @@ internal sealed class WidgetEditorDialog : Form
             _def.CornerRadius = (int)_corners.Value;
             _def.Enabled = _enabled.Checked;
             _def.RefreshMinutes = (int)_refresh.Value;
+            _def.HomeAfterMinutes = (int)_home.Value;
             _def.Css = _css.Text.Replace("\r\n", "\n").Trim();
         };
+    }
+
+    /// <summary>The saved widget with the look as it is in the dialog now.</summary>
+    private WidgetDefinition CurrentLook()
+    {
+        var d = _def.Clone();
+        if (_zoom.SelectedItem is string z) d.Zoom = double.Parse(z.TrimEnd('%')) / 100.0;
+        d.Opacity = _opacity.Value / 100.0;
+        d.CornerRadius = (int)_corners.Value;
+        d.Css = _css.Text.Replace("\r\n", "\n").Trim();
+        return d;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _previewTimer.Dispose();
+        base.Dispose(disposing);
     }
 
     private void SelectZoom(double zoom)

@@ -50,6 +50,12 @@ public sealed class WidgetDefinition
     public int RefreshMinutes { get; set; }
 
     /// <summary>
+    /// Go back to <see cref="Url"/> when the widget has been on another page this many minutes
+    /// without being used (e.g. an opened email). 0 = never. Needs the companion extension.
+    /// </summary>
+    public int HomeAfterMinutes { get; set; }
+
+    /// <summary>
     /// Extra CSS for the page, such as rules that hide a sidebar in a narrow widget. Needs the
     /// companion extension. Applies to the widget only, never to normal tabs.
     /// </summary>
@@ -103,6 +109,9 @@ public sealed class EdgeWidgetsConfig
 
     /// <summary>The manager's look: "system" (follow Windows), "light" or "dark".</summary>
     public string Theme { get; set; } = "system";
+
+    /// <summary>Show a small menu button in a widget's corner while the mouse is over it.</summary>
+    public bool HoverButton { get; set; } = true;
 
     public List<WidgetDefinition> Widgets { get; set; } = new();
 

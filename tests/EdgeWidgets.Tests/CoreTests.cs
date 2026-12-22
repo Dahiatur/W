@@ -997,3 +997,98 @@ public sealed class ZeroFourteenTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+public sealed class ZeroFifteenTests
+{
+    private static readonly DateTime T0 = new(2026, 12, 22, 9, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Home_is_the_first_page_seen_on_the_widgets_site_after_redirects()
+    {
+        var t = new EdgeWidgets.Core.Widgets.HomeTracker();
+        const string cfg = "https://calendar.google.com/calendar/r/day";
+        Assert.False(t.Observe("a", "https://accounts.google.com/signin", cfg)); // sign-in on another site isn't home
+        Assert.False(t.Observe("a", "https://calendar.google.com/calendar/u/0/r/day", cfg));
+        Assert.False(t.Observe("a", "https://calendar.google.com/calendar/u/0/r/day/", cfg));
+        Assert.True(t.Observe("a", "https://calendar.google.com/calendar/u/0/r/eventedit/xyz", cfg));
+    }
+
+    [Fact]
+    public void A_widget_goes_home_only_after_the_idle_time_and_using_it_restarts_the_clock()
+    {
+        var t = new EdgeWidgets.Core.Widgets.HomeTracker();
+        const string cfg = "https://mail.google.com/mail/#inbox";
+        const string away = "https://mail.google.com/mail/#inbox/FMfcgz";
+        t.Observe("g", cfg, cfg);
+        Assert.False(t.ShouldGoHome("g", away, cfg, 5, T0));                 // first seen away: clock starts
+        Assert.False(t.ShouldGoHome("g", away, cfg, 5, T0.AddMinutes(4)));
+        t.MarkUsed("g", T0.AddMinutes(4));
+        Assert.False(t.ShouldGoHome("g", away, cfg, 5, T0.AddMinutes(8)));
+        Assert.True(t.ShouldGoHome("g", away, cfg, 5, T0.AddMinutes(9)));
+        Assert.False(t.ShouldGoHome("g", cfg, cfg, 5, T0.AddMinutes(30)));   // at home: nothing to do
+        Assert.False(t.ShouldGoHome("g", away, cfg, 0, T0.AddMinutes(60)));  // 0 = off
+    }
+
+    [Fact]
+    public void Undo_and_redo_walk_the_layout_history()
+    {
+        var a = new Dictionary<string, System.Drawing.Rectangle> { ["w"] = new(0, 0, 100, 100) };
+        var b = new Dictionary<string, System.Drawing.Rectangle> { ["w"] = new(50, 0, 100, 100) };
+        var c = new Dictionary<string, System.Drawing.Rectangle> { ["w"] = new(50, 70, 100, 100) };
+        var h = new LayoutHistory(a);
+        Assert.False(h.CanUndo);
+        h.Push(a); // before moving to b
+        h.Push(b); // before moving to c
+        Assert.Equal(b["w"], h.Undo(c)!["w"]);
+        Assert.Equal(a["w"], h.Undo(b)!["w"]);
+        Assert.Null(h.Undo(a));
+        Assert.Equal(b["w"], h.Redo(a)!["w"]);
+        h.Push(b); // a new move drops the redo steps
+        Assert.False(h.CanRedo);
+        Assert.Equal(a["w"], h.Start["w"]);
+    }
+
+    [Fact]
+    public void Tidy_up_stacks_widgets_in_columns_from_the_right_without_overlap()
+    {
+        var wa = new System.Drawing.Rectangle(0, 0, 1920, 1140);
+        var rects = new Dictionary<string, System.Drawing.Rectangle>
+        {
+            ["a"] = new(1300, 300, 500, 600),
+            ["b"] = new(900, 50, 400, 400),
+            ["c"] = new(200, 700, 400, 500),
+        };
+        var t = LayoutTools.Tidy(rects, wa, 1.25);
+        Assert.Equal(1920 - 30, t["a"].Right);   // 24 px margin at 125%
+        Assert.Equal(30, t["a"].Top);
+        Assert.All(t, kv => Assert.Equal(rects[kv.Key].Size, kv.Value.Size));
+        Assert.All(t, kv => Assert.True(wa.Contains(kv.Value)));
+        var list = t.Values.ToList();
+        for (int i = 0; i < list.Count; i++)
+            for (int j = i + 1; j < list.Count; j++)
+                Assert.False(list[i].IntersectsWith(list[j]));
+    }
+
+    [Fact]
+    public void Guides_show_edges_that_line_up()
+    {
+        static EdgeWidgets.Core.Native.NativeMethods.RECT R(int l, int t, int r, int b) => new() { Left = l, Top = t, Right = r, Bottom = b };
+        var (xs, ys) = LayoutTools.Guides(R(100, 200, 300, 400), new[] { R(100, 500, 250, 700), R(400, 200, 500, 300) }, R(0, 0, 1920, 1140));
+        Assert.Contains(100, xs);
+        Assert.Contains(200, ys);
+        Assert.DoesNotContain(250, xs);
+        Assert.DoesNotContain(0, xs);
+    }
+
+    [Fact]
+    public void Navigate_message_and_home_setting_serialize()
+    {
+        var json = EdgeWidgets.Core.Bridge.BridgeMessage.Navigate(7, "https://tasks.google.com/").Serialize();
+        Assert.Contains("\"type\":\"navigate\"", json);
+        Assert.Contains("\"tabId\":7", json);
+        Assert.Contains("\"url\":\"https://tasks.google.com/\"", json);
+        var cfg = new EdgeWidgetsConfig();
+        Assert.True(cfg.HoverButton);
+        Assert.Equal(0, new WidgetDefinition().HomeAfterMinutes);
+    }
+}

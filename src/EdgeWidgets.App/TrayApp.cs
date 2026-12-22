@@ -156,6 +156,10 @@ internal sealed class TrayApp : ApplicationContext
         SystemEvents.PowerModeChanged += _onPowerModeChanged;
         _shellWindow = new ShellMessageWindow(_store.Scope, OnExplorerRestarted, () => Quit(closeWidgetsOverride: true));
         ListenForShowSignal();
+        _hoverButton = new HoverButton(this, () => _supervisor.Hosts, () => Config.HoverButton);
+        _homeTick = new System.Windows.Forms.Timer { Interval = 15_000 };
+        _homeTick.Tick += (_, _) => { try { CheckHome(); } catch (Exception ex) { _log.Error("home check failed", ex); } };
+        _homeTick.Start();
         _shellWindow.HotkeyPressed = () =>
         {
             try { _supervisor.Peek(); }
@@ -349,6 +353,8 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     public void SetCloseWidgetsOnExit(bool on) { Config.CloseWidgetsOnExit = on; Save(Config); }
+
+    public void SetHoverButton(bool on) { Config.HoverButton = on; Save(Config); }
 
     public void SetCheckForUpdates(bool on)
     {
@@ -720,7 +726,27 @@ internal sealed class TrayApp : ApplicationContext
         if (i < 0) return;
         var before = Config.Widgets[i];
         using var dlg = new WidgetEditorDialog(before, isNew: false);
-        if (dlg.ShowDialog(owner) != DialogResult.OK) return;
+        bool previewed = false;
+        dlg.PreviewChanged += look =>
+        {
+            // Show the new look on the real widget. Zoom only through the extension: the keyboard
+            // fallback would focus the widget and change normal tabs of the site too.
+            var host = _supervisor.Get(id);
+            if (host is null || host.State != WidgetState.Running) return;
+            if (!_bridge.IsLinked(id)) look.Zoom = before.Zoom;
+            host.Update(look);
+            _bridge.ApplyNow(id);
+            previewed = true;
+        };
+        if (dlg.ShowDialog(owner) != DialogResult.OK)
+        {
+            if (previewed)
+            {
+                _supervisor.Get(id)?.Update(before); // Cancel: put the widget back as it was
+                _bridge.ApplyNow(id);
+            }
+            return;
+        }
         Config.Widgets[i] = dlg.Result;
         Commit();
         if (Math.Abs(before.Zoom - dlg.Result.Zoom) > 0.001 || before.NeedsRelaunch(dlg.Result))
@@ -789,6 +815,44 @@ internal sealed class TrayApp : ApplicationContext
         Commit();
     }
 
+    private HoverButton? _hoverButton;
+    private System.Windows.Forms.Timer? _homeTick;
+    private readonly HomeTracker _homes = new();
+
+    /// <summary>Opens the widget's own page again: through the extension, else by restarting the widget.</summary>
+    public void GoHome(string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null) return;
+        _homes.Reset(id);
+        if (_bridge.TryNavigate(id, def.Url)) return;
+        var host = _supervisor.Get(id);
+        if (host is null || host.State != WidgetState.Running) return;
+        Log($"widget {id}: back to its page by restarting it (extension not linked)");
+        host.Close();
+        host.RequestStart();
+    }
+
+    /// <summary>Every 15 s: widgets left on another page go back after their idle time (E8).</summary>
+    private void CheckHome()
+    {
+        var now = DateTime.UtcNow;
+        IntPtr fg = GetForegroundWindow();
+        IntPtr fgRoot = fg == IntPtr.Zero ? IntPtr.Zero : GetAncestor(fg, GA_ROOT);
+        foreach (var w in Config.Widgets)
+        {
+            if (!w.Enabled || w.HomeAfterMinutes <= 0) continue;
+            var host = _supervisor.Get(w.Id);
+            if (host is null || host.State != WidgetState.Running) continue;
+            if (host.Hwnd == fgRoot) { _homes.MarkUsed(w.Id, now); continue; } // in use right now
+            if (_homes.ShouldGoHome(w.Id, _bridge.CurrentUrl(w.Id), w.Url, w.HomeAfterMinutes, now))
+            {
+                Log($"widget {w.Id} idle on another page for {w.HomeAfterMinutes} min, going back to its page");
+                GoHome(w.Id);
+            }
+        }
+    }
+
     public void RefreshWidget(string id)
     {
         if (!_bridge.TryReload(id)) _supervisor.Get(id)?.Refresh();
@@ -840,9 +904,19 @@ internal sealed class TrayApp : ApplicationContext
                         .Where(o => o.WidgetId != id)
                         .Select(o => new RECT { Left = o.Left, Top = o.Top, Right = o.Right, Bottom = o.Bottom })
                         .ToList());
+                overlay.ChangeStarting += () => { _history?.Push(CurrentRects()); UpdateToolbar(); };
+                overlay.Dragging += r => ShowGuides(id, r);
+                overlay.DragEnded += () => { HideGuides(); UpdateToolbar(); };
+                overlay.UndoRedo += redo => { if (redo) RedoLayout(); else UndoLayout(); };
+                overlay.Activated += (_, _) => _activeOverlay = id;
                 _overlays.Add(overlay);
                 overlay.Show();
             }
+            _history = new LayoutHistory(CurrentRects());
+            var primary = MonitorLayout.QueryAll().FirstOrDefault(m => m.IsPrimary) ?? MonitorLayout.QueryAll()[0];
+            _toolbar = new EditToolbar(UndoLayout, RedoLayout, SameSizeLayout, TidyLayout, CancelLayout, () => SetEditMode(false));
+            _toolbar.PlaceOn(Rectangle.FromLTRB(primary.WorkingArea.Left, primary.WorkingArea.Top, primary.WorkingArea.Right, primary.WorkingArea.Bottom));
+            _toolbar.Show();
             _overlays[0].Activate();
         }
         else
@@ -850,8 +924,102 @@ internal sealed class TrayApp : ApplicationContext
             Log("edit mode off");
             foreach (var o in _overlays.ToList()) o.Close();
             _overlays.Clear();
+            _toolbar?.Close();
+            _toolbar = null;
+            HideGuides();
+            foreach (var g in _guides) g.Dispose();
+            _guides.Clear();
+            _history = null;
             _supervisor.EditMode = false;
         }
+        _manager?.Fill();
+    }
+
+    private LayoutHistory? _history;
+    private EditToolbar? _toolbar;
+    private string? _activeOverlay;
+    private readonly List<GuideOverlay> _guides = new();
+
+    private Dictionary<string, Rectangle> CurrentRects() => _overlays.ToDictionary(o => o.WidgetId, o => o.Bounds);
+
+    private void UpdateToolbar() => _toolbar?.SetHistory(_history?.CanUndo == true, _history?.CanRedo == true);
+
+    /// <summary>Moves the widgets to these places and saves them.</summary>
+    private void ApplyRects(IReadOnlyDictionary<string, Rectangle> rects)
+    {
+        foreach (var o in _overlays)
+        {
+            if (!rects.TryGetValue(o.WidgetId, out var r) || o.Bounds == r) continue;
+            o.Bounds = r;
+            CommitGeometry(o.WidgetId, r);
+        }
+        UpdateToolbar();
+    }
+
+    private void UndoLayout()
+    {
+        if (_history?.Undo(CurrentRects()) is { } prev) { ApplyRects(prev); Log("edit layout: undo"); }
+    }
+
+    private void RedoLayout()
+    {
+        if (_history?.Redo(CurrentRects()) is { } next) { ApplyRects(next); Log("edit layout: redo"); }
+    }
+
+    private void CancelLayout()
+    {
+        if (_history is { } h) ApplyRects(h.Start);
+        Log("edit layout: cancelled, widgets put back");
+        SetEditMode(false);
+    }
+
+    private void SameSizeLayout()
+    {
+        var model = _overlays.FirstOrDefault(o => o.WidgetId == _activeOverlay) ?? _overlays.FirstOrDefault();
+        if (model is null) return;
+        _history?.Push(CurrentRects());
+        ApplyRects(_overlays.ToDictionary(o => o.WidgetId, o => new Rectangle(o.Left, o.Top, model.Width, model.Height)));
+        Log($"edit layout: every widget sized {model.Width}x{model.Height}");
+    }
+
+    private void TidyLayout()
+    {
+        _history?.Push(CurrentRects());
+        var monitors = MonitorLayout.QueryAll();
+        var result = new Dictionary<string, Rectangle>();
+        foreach (var group in _overlays.GroupBy(o => MonitorLayout.FromRect(
+                     new RECT { Left = o.Left, Top = o.Top, Right = o.Right, Bottom = o.Bottom }, monitors).DeviceName))
+        {
+            var mon = monitors.First(m => m.DeviceName == group.Key);
+            var wa = Rectangle.FromLTRB(mon.WorkingArea.Left, mon.WorkingArea.Top, mon.WorkingArea.Right, mon.WorkingArea.Bottom);
+            foreach (var (id, r) in LayoutTools.Tidy(group.ToDictionary(o => o.WidgetId, o => o.Bounds), wa, mon.Scale))
+                result[id] = r;
+        }
+        ApplyRects(result);
+        Log("edit layout: tidied up");
+    }
+
+    private void ShowGuides(string movingId, RECT r)
+    {
+        var monitors = MonitorLayout.QueryAll();
+        var mon = MonitorLayout.FromRect(r, monitors);
+        var others = _overlays.Where(o => o.WidgetId != movingId)
+            .Select(o => new RECT { Left = o.Left, Top = o.Top, Right = o.Right, Bottom = o.Bottom }).ToList();
+        var (xs, ys) = LayoutTools.Guides(r, others, mon.WorkingArea);
+        var area = Rectangle.FromLTRB(mon.Bounds.Left, mon.Bounds.Top, mon.Bounds.Right, mon.Bounds.Bottom);
+        var guide = _guides.FirstOrDefault(g => g.Area == area);
+        if (guide is null)
+        {
+            guide = new GuideOverlay(area);
+            _guides.Add(guide);
+        }
+        if (!guide.Visible) guide.Show();
+        guide.SetLines(xs, ys);
+    }
+
+    private void HideGuides()
+    {
+        foreach (var g in _guides) if (g.Visible) g.Hide();
     }
 
     private void Preview(string id, Rectangle r)
@@ -1049,6 +1217,8 @@ internal sealed class TrayApp : ApplicationContext
         _tick.Stop();
         _clipTick.Stop();
         _displayDebounce.Stop();
+        _homeTick?.Stop();
+        _hoverButton?.Close();
         SystemEvents.DisplaySettingsChanged -= _onDisplayChanged;
         SystemEvents.PowerModeChanged -= _onPowerModeChanged;
         _watcher.EnableRaisingEvents = false;
@@ -1066,6 +1236,8 @@ internal sealed class TrayApp : ApplicationContext
         SystemEvents.PowerModeChanged -= _onPowerModeChanged;
             _shellWindow.Dispose();
             _tick.Dispose();
+            _homeTick?.Dispose();
+            _hoverButton?.Dispose();
             _updateTimer?.Dispose();
             _bridge.Dispose();
             _resumeDelay.Dispose();

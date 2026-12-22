@@ -32,6 +32,15 @@ internal sealed class EditOverlay : Form
 
     public string WidgetId { get; }
 
+    /// <summary>Raised before a drag or a nudge changes the widget (for undo).</summary>
+    public event Action? ChangeStarting;
+    /// <summary>Raised while dragging, with the widget's new rectangle (for alignment guides).</summary>
+    public event Action<NativeMethods.RECT>? Dragging;
+    /// <summary>Raised when a drag ends.</summary>
+    public event Action? DragEnded;
+    /// <summary>Ctrl+Z (false) or Ctrl+Y / Ctrl+Shift+Z (true).</summary>
+    public event Action<bool>? UndoRedo;
+
     public EditOverlay(
         WidgetDefinition def,
         Action<Rectangle> preview,
@@ -73,7 +82,7 @@ internal sealed class EditOverlay : Form
 
         Move += (_, _) => { _preview(Bounds); Invalidate(); };
         Resize += (_, _) => { _preview(Bounds); PlaceButton(); Invalidate(); };
-        ResizeEnd += (_, _) => _commit(Bounds); // also raised at the end of a move
+        ResizeEnd += (_, _) => { _commit(Bounds); DragEnded?.Invoke(); }; // also raised at the end of a move
         PlaceButton();
     }
 
@@ -114,8 +123,19 @@ internal sealed class EditOverlay : Form
             Finish();
             return true;
         }
+        if (key == Keys.Z && (keyData & Keys.Control) != 0)
+        {
+            UndoRedo?.Invoke((keyData & Keys.Shift) != 0);
+            return true;
+        }
+        if (key == Keys.Y && (keyData & Keys.Control) != 0)
+        {
+            UndoRedo?.Invoke(true);
+            return true;
+        }
         if (key is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
         {
+            if (!_nudgeDirty) { FlushNudge(); ChangeStarting?.Invoke(); }
             int step = (keyData & Keys.Shift) != 0 ? 10 : 1;
             bool resize = (keyData & Keys.Control) != 0;
             int dx = key == Keys.Left ? -1 : key == Keys.Right ? 1 : 0;
@@ -152,7 +172,7 @@ internal sealed class EditOverlay : Form
         var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         var r = ClientRectangle;
         g.DrawString(_name, big, Brushes.White, new RectangleF(r.X, r.Y, r.Width, r.Height - 44 * DeviceDpi / 96f), fmt);
-        g.DrawString($"Drag to move/resize (Alt: no snap) · Arrows to nudge\n({Left}, {Top}) · {Width} × {Height}",
+        g.DrawString($"Drag to move/resize (Alt: no snap) · Arrows to nudge · Ctrl+Z undo\n({Left}, {Top}) · {Width} × {Height}",
             small, Brushes.White, new RectangleF(r.X, r.Y + 46 * DeviceDpi / 96f, r.Width, r.Height), fmt);
     }
 
@@ -161,12 +181,15 @@ internal sealed class EditOverlay : Form
         if (m.Msg == WM_ENTERSIZEMOVE)
         {
             _monitors = MonitorLayout.QueryAll();
+            FlushNudge();
+            ChangeStarting?.Invoke();
         }
         else if (m.Msg == WM_MOVING && (ModifierKeys & Keys.Alt) == 0)
         {
             var r = Marshal.PtrToStructure<NativeMethods.RECT>(m.LParam);
             var snapped = LayoutSnapper.SnapMove(r, _monitors, _getSiblings?.Invoke() ?? Array.Empty<NativeMethods.RECT>());
             Marshal.StructureToPtr(snapped, m.LParam, false);
+            Dragging?.Invoke(snapped);
             m.Result = new IntPtr(1);
             return;
         }
@@ -176,6 +199,7 @@ internal sealed class EditOverlay : Form
             var edges = LayoutSnapper.FromWmsz((int)m.WParam.ToInt64());
             var snapped = LayoutSnapper.SnapResize(r, edges, _monitors, _getSiblings?.Invoke() ?? Array.Empty<NativeMethods.RECT>());
             Marshal.StructureToPtr(snapped, m.LParam, false);
+            Dragging?.Invoke(snapped);
             m.Result = new IntPtr(1);
             return;
         }

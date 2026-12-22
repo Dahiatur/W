@@ -61,6 +61,10 @@ async function onHostMessage(msg) {
     switch (msg.type) {
       case "apply": await apply(msg); break;
       case "reload": await chrome.tabs.reload(msg.tabId); break;
+      // "Go back to its page": only for a tab the app named, and only to http(s) addresses.
+      case "navigate":
+        if (/^https?:\/\//i.test(msg.url || "")) await chrome.tabs.update(msg.tabId, { url: msg.url });
+        break;
       // Picks up updated extension files after the app is updated (the app asks when it sees an old version).
       case "selfReload": setTimeout(() => chrome.runtime.reload(), 200); break;
       case "report": send({ type: "hello", version: chrome.runtime.getManifest().version }); await report(); break;
