@@ -20,10 +20,37 @@ public sealed record WidgetPreset(string Name, string Url, string TitleMatch, in
     // Compact styles (need the companion extension). They use page landmarks (role attributes)
     // rather than Google's generated class names, which change often. Checked against the live
     // apps in December 2026.
-    /// <summary>Calendar: hides the Google bar, the Create button and the side-panel toggle.</summary>
+    /// <summary>Calendar: hides the Google bar, the Create button and the side-panel toggle, and lets
+    /// the calendar fill the widget. Without the last three rules the calendar keeps the space of the
+    /// hidden Google bar at the bottom and a margin on the right, which shows as a dark border.</summary>
     public const string CalendarCss =
         "header[role=\"banner\"] { display: none !important; }\n" +
-        "[aria-label=\"Create\"], [aria-label=\"Show side panel\"], [aria-label=\"Hide side panel\"] { display: none !important; }\n";
+        "[aria-label=\"Create\"], [aria-label=\"Show side panel\"], [aria-label=\"Hide side panel\"] { display: none !important; }\n" +
+        "div:has(> div > [role=\"main\"]) { height: 100% !important; padding: 0 !important; }\n" +
+        "div:has(> [role=\"main\"]) { flex: 1 1 auto !important; width: auto !important; max-width: none !important; height: 100% !important; margin: 0 !important; padding: 0 !important; }\n" +
+        "[role=\"main\"] { height: 100% !important; margin: 0 !important; }\n";
+
+    /// <summary>Compact styles from earlier versions, and what replaces them. A widget still using an
+    /// old style unchanged gets the new one when the config is loaded; edited styles are left alone.</summary>
+    private static readonly (string Old, string New)[] Retired =
+    {
+        ("header[role=\"banner\"] { display: none !important; }\n" +
+         "[aria-label=\"Create\"], [aria-label=\"Show side panel\"], [aria-label=\"Hide side panel\"] { display: none !important; }\n",
+         CalendarCss),
+    };
+
+    /// <summary>The current version of a built-in compact style, or the CSS unchanged.</summary>
+    public static string UpgradeCss(string? css)
+    {
+        css ??= "";
+        string key = Squash(css);
+        foreach (var (o, n) in Retired)
+            if (key == Squash(o)) return n;
+        return css;
+    }
+
+    private static string Squash(string css) =>
+        System.Text.RegularExpressions.Regex.Replace(css, "\\s+", "");
 
     /// <summary>Tasks: hides the Google bar and the sidebar of lists, so your lists fill the widget.</summary>
     public const string TasksCss =

@@ -1171,3 +1171,30 @@ public sealed class ZeroSixteenTests
         Assert.Equal("rgb(1, 2, 3)", back.Background);
     }
 }
+
+public sealed class CalendarFillTests
+{
+    private const string OldCalendarCss =
+        "header[role=\"banner\"] { display: none !important; }\n" +
+        "[aria-label=\"Create\"], [aria-label=\"Show side panel\"], [aria-label=\"Hide side panel\"] { display: none !important; }\n";
+
+    [Fact]
+    public void Old_calendar_style_is_upgraded_on_load()
+    {
+        var cfg = new EdgeWidgetsConfig();
+        cfg.Widgets.Add(new WidgetDefinition { Id = "c", Url = "https://calendar.google.com/calendar/r/day", Css = OldCalendarCss.Replace("\n", "\r\n  ") });
+        ConfigStore.Normalize(cfg);
+        Assert.Equal(WidgetPreset.CalendarCss, cfg.Widgets[0].Css);
+        Assert.Contains("[role=\"main\"]", cfg.Widgets[0].Css);
+    }
+
+    [Fact]
+    public void Edited_or_other_styles_are_left_alone()
+    {
+        string edited = OldCalendarCss + "body { font-size: 12px; }\n";
+        Assert.Equal(edited, WidgetPreset.UpgradeCss(edited));
+        Assert.Equal(WidgetPreset.GmailCss, WidgetPreset.UpgradeCss(WidgetPreset.GmailCss));
+        Assert.Equal("", WidgetPreset.UpgradeCss(null));
+        Assert.Equal(WidgetPreset.CalendarCss, WidgetPreset.UpgradeCss(WidgetPreset.CalendarCss));
+    }
+}

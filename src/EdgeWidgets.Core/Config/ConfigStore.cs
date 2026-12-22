@@ -108,6 +108,7 @@ public sealed class ConfigStore
             w.Name ??= "Widget";
             w.Url ??= "";
             w.TitleMatch ??= "";
+            w.Css = WidgetPreset.UpgradeCss(w.Css);
             w.Monitor ??= "";
             w.MonitorDpi = Math.Max(0, w.MonitorDpi);
             if (string.IsNullOrWhiteSpace(w.EdgeProfile)) w.EdgeProfile = "Default";
