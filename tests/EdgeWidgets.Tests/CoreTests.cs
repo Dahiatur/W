@@ -771,3 +771,93 @@ public sealed class PresetLookupTests
     public void Names_come_from_the_last_part_of_the_title(string title, string url, string expected) =>
         Assert.Equal(expected, WidgetPreset.NameFromTitle(title, url));
 }
+
+public sealed class ZeroTwelveTests
+{
+    [Theory]
+    [InlineData("calendar.google.com", "https://calendar.google.com/")]
+    [InlineData("  www.example.com/path?q=1 ", "https://www.example.com/path?q=1")]
+    [InlineData("http://example.com", "http://example.com/")]
+    [InlineData("localhost:3000", "http://localhost:3000/")]
+    public void Addresses_without_a_scheme_are_accepted(string typed, string expected)
+    {
+        Assert.True(WidgetAddress.TryNormalize(typed, out var u));
+        Assert.Equal(expected, u.ToString());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("google calendar")]
+    [InlineData("ftp://example.com")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("calendar")]
+    public void Non_addresses_are_refused(string typed) => Assert.False(WidgetAddress.TryNormalize(typed, out _));
+
+    [Fact]
+    public void Suggested_names_use_presets_then_the_host()
+    {
+        WidgetAddress.TryNormalize("calendar.google.com", out var cal);
+        Assert.StartsWith("Google Calendar", WidgetAddress.SuggestName(cal));
+        WidgetAddress.TryNormalize("www.example.org/x", out var ex);
+        Assert.Equal("example.org", WidgetAddress.SuggestName(ex));
+    }
+
+    [Fact]
+    public void Same_title_tabs_go_to_the_widget_at_the_same_place()
+    {
+        // Two widgets of the same page at 125% scaling; Edge reports bounds in DIPs.
+        var widgets = new[]
+        {
+            new EdgeWidgets.Core.Bridge.WidgetWindow("left", "Inbox", 0, 0, 500, 600, 1.25),
+            new EdgeWidgets.Core.Bridge.WidgetWindow("right", "Inbox", 1000, 100, 500, 600, 1.25),
+        };
+        var tabs = new[]
+        {
+            new EdgeWidgets.Core.Bridge.BridgeTab(1, 11, "Inbox", "u", "complete", 800, 80, 400, 480),
+            new EdgeWidgets.Core.Bridge.BridgeTab(2, 12, "Inbox", "u", "complete", 0, 0, 400, 480),
+        };
+        var map = EdgeWidgets.Core.Bridge.BridgeMatcher.Match(widgets, tabs);
+        Assert.Equal(2, map["left"].TabId);
+        Assert.Equal(1, map["right"].TabId);
+    }
+
+    [Fact]
+    public void Tabs_without_bounds_still_match_by_title_in_order()
+    {
+        var map = EdgeWidgets.Core.Bridge.BridgeMatcher.Match(
+            new[] { ("a", "T"), ("b", "T"), ("c", "Other") },
+            new[] { new EdgeWidgets.Core.Bridge.BridgeTab(1, 1, "T", "", ""), new EdgeWidgets.Core.Bridge.BridgeTab(2, 2, "T", "", "") });
+        Assert.Equal(1, map["a"].TabId);
+        Assert.Equal(2, map["b"].TabId);
+        Assert.False(map.ContainsKey("c"));
+    }
+
+    [Fact]
+    public void Tab_bounds_are_read_from_the_extension_message()
+    {
+        var msg = System.Text.Json.JsonSerializer.Deserialize<EdgeWidgets.Core.Bridge.BridgeMessage>(
+            "{\"type\":\"tabs\",\"tabs\":[{\"tabId\":5,\"windowId\":9,\"title\":\"T\",\"url\":\"u\",\"status\":\"complete\",\"left\":10,\"top\":20,\"width\":300,\"height\":400}]}",
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        Assert.Equal(300, msg.Tabs![0].Width);
+    }
+
+    [Fact]
+    public void A_copy_gets_a_new_id_and_keeps_the_style()
+    {
+        var w = new WidgetDefinition { Name = "Gmail", Css = "x{}", Zoom = 0.8 };
+        var c = WidgetDefinition.CopyOf(w);
+        Assert.NotEqual(w.Id, c.Id);
+        Assert.Equal("x{}", c.Css);
+        Assert.Equal(0.8, c.Zoom);
+    }
+
+    [Fact]
+    public void The_extension_and_app_versions_match()
+    {
+        string dir = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(dir, "EdgeWidgets.slnx"))) dir = Path.GetDirectoryName(dir)!;
+        var app = File.ReadAllText(Path.Combine(dir, "src", "EdgeWidgets.App", "EdgeWidgets.App.csproj"));
+        string? ext = EdgeWidgets.Core.Bridge.BridgeRegistration.ReadExtensionVersion(Path.Combine(dir, "extension"));
+        Assert.Contains($"<Version>{ext}</Version>", app);
+    }
+}

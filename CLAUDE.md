@@ -1,6 +1,6 @@
 # EdgeWidgets
 
-Windows desktop widgets made from Edge app-mode windows, run by a C# .NET 8 WinForms tray manager.
+Windows desktop widgets made from Edge app-mode windows, run by a C# .NET 10 WinForms tray manager.
 Read [HANDOFF.md](HANDOFF.md) first: it has the milestone status, what's next, and findings about
 Edge/Win32 behaviour that the code depends on. [FINDINGS.md](FINDINGS.md) has the M1 spike results,
 [README.md](README.md) the user-facing behaviour and config format.
@@ -18,7 +18,7 @@ Edge/Win32 behaviour that the code depends on. [FINDINGS.md](FINDINGS.md) has th
 ```powershell
 dotnet build EdgeWidgets.slnx
 dotnet test EdgeWidgets.slnx
-src\EdgeWidgets.App\bin\Debug\net8.0-windows\EdgeWidgets.exe
+src\EdgeWidgets.App\bin\Debug\net10.0-windows\EdgeWidgets.exe
 ```
 
 Quit the running EdgeWidgets manager (tray > Quit) before building, or the DLLs are locked. Test

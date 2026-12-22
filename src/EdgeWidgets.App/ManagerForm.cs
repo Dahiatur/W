@@ -2,7 +2,7 @@ using EdgeWidgets.Core.Config;
 
 namespace EdgeWidgets.App;
 
-/// <summary>The settings window: list of widgets with add, edit, remove, on/off and edit layout.</summary>
+/// <summary>The widget manager: list of widgets with add, edit, duplicate, reorder, remove (with undo), on/off and edit layout.</summary>
 internal sealed class ManagerForm : Form
 {
     private readonly TrayApp _app;
@@ -11,9 +11,8 @@ internal sealed class ManagerForm : Form
         View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false,
         Dock = DockStyle.Fill, CheckBoxes = true,
     };
-    private readonly Button _edit, _remove;
+    private readonly Button _edit, _remove, _duplicate, _up, _down, _undo;
     private readonly Label _extStatus = new() { AutoSize = true, ForeColor = SystemColors.GrayText };
-    private readonly CheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 1000 };
     private bool _filling, _shown;
 
@@ -25,7 +24,7 @@ internal sealed class ManagerForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9f);
-        ClientSize = new Size(760, 380);
+        ClientSize = new Size(860, 400);
         MinimumSize = new Size(560, 300);
         Padding = new Padding(10);
 
@@ -38,6 +37,11 @@ internal sealed class ManagerForm : Form
         var add = new Button { Text = "Add widget...", AutoSize = true };
         _edit = new Button { Text = "Edit...", AutoSize = true };
         _remove = new Button { Text = "Remove", AutoSize = true };
+        _duplicate = new Button { Text = "Duplicate", AutoSize = true };
+        _up = new Button { Text = "Move up", AutoSize = true };
+        _down = new Button { Text = "Move down", AutoSize = true };
+        _undo = new Button { Text = "Undo remove", AutoSize = true };
+        var settings = new Button { Text = "Settings...", AutoSize = true };
         var layout = new Button { Text = "Edit layout", AutoSize = true };
         var close = new Button { Text = "Close", AutoSize = true };
 
@@ -46,11 +50,14 @@ internal sealed class ManagerForm : Form
         _remove.Click += (_, _) =>
         {
             if (Selected is not { } d) return;
-            if (MessageBox.Show(this, $"Remove the widget \"{d.Name}\"?", "EdgeWidgets", MessageBoxButtons.OKCancel,
-                    MessageBoxIcon.Question) == DialogResult.OK)
-                _app.RemoveWidget(d.Id);
+            _app.RemoveWidget(d.Id); // no question: Undo remove brings it back
         };
         layout.Click += (_, _) => { _app.SetEditMode(true); };
+        _duplicate.Click += (_, _) => { if (Selected is { } d && _app.DuplicateWidget(d.Id) is { } newId) SelectId(newId); };
+        _up.Click += (_, _) => { if (Selected is { } d) _app.MoveWidget(d.Id, -1); };
+        _down.Click += (_, _) => { if (Selected is { } d) _app.MoveWidget(d.Id, +1); };
+        _undo.Click += (_, _) => _app.UndoRemove();
+        settings.Click += (_, _) => _app.ShowSettings(this);
         close.Click += (_, _) => Close();
         _list.DoubleClick += (_, _) => { if (Selected is { } d) _app.EditWidget(d.Id, this); };
         _list.ItemChecked += (_, e) =>
@@ -61,13 +68,12 @@ internal sealed class ManagerForm : Form
         };
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
 
-        _autostart.Checked = Autostart.IsEnabled;
-        _autostart.CheckedChanged += (_, _) => _app.SetAutostart(_autostart.Checked);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 8, 0, 0) };
-        buttons.Controls.AddRange(new Control[] { add, _edit, _remove, layout, _autostart });
+        buttons.Controls.AddRange(new Control[] { add, _edit, _duplicate, _remove, _undo, _up, _down, layout });
         var closeRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
         closeRow.Controls.Add(close);
+        closeRow.Controls.Add(settings);
         var extButton = new Button { Text = "Edge extension...", AutoSize = true };
         extButton.Click += (_, _) => _app.ShowExtensionSetup();
         closeRow.Controls.Add(extButton);
@@ -118,11 +124,26 @@ internal sealed class ManagerForm : Form
                 string s = _app.StatusOf(id);
                 if (item.SubItems[4].Text != s) item.SubItems[4].Text = s;
             }
-        if (_autostart.Checked != Autostart.IsEnabled) _autostart.Checked = Autostart.IsEnabled;
         if (_extStatus.Text != _app.ExtensionStatus) _extStatus.Text = _app.ExtensionStatus;
     }
 
-    private void UpdateButtons() => _edit.Enabled = _remove.Enabled = Selected is not null;
+    private void UpdateButtons()
+    {
+        var sel = Selected;
+        _edit.Enabled = _remove.Enabled = _duplicate.Enabled = sel is not null;
+        int i = sel is null ? -1 : _app.Config.Widgets.IndexOf(sel);
+        _up.Enabled = i > 0;
+        _down.Enabled = i >= 0 && i < _app.Config.Widgets.Count - 1;
+        _undo.Visible = _app.LastRemovedName is not null;
+        if (_app.LastRemovedName is { } n) _undo.Text = $"Undo remove of \"{n}\"";
+    }
+
+    private void SelectId(string id)
+    {
+        foreach (ListViewItem item in _list.Items)
+            item.Selected = item.Tag is string t && t == id;
+        if (_list.SelectedItems.Count == 1) _list.SelectedItems[0].EnsureVisible();
+    }
 
     protected override void OnShown(EventArgs e)
     {

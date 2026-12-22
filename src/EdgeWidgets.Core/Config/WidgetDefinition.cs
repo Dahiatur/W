@@ -60,6 +60,14 @@ public sealed class WidgetDefinition
 
     public WidgetDefinition Clone() => (WidgetDefinition)MemberwiseClone();
 
+    /// <summary>A copy with a new id, for Duplicate.</summary>
+    public static WidgetDefinition CopyOf(WidgetDefinition source)
+    {
+        var c = source.Clone();
+        c.Id = Guid.NewGuid().ToString("N")[..8];
+        return c;
+    }
+
     /// <summary>True if a change to the other definition needs the window to be relaunched.</summary>
     public bool NeedsRelaunch(WidgetDefinition other) =>
         !string.Equals(Url, other.Url, StringComparison.Ordinal) ||

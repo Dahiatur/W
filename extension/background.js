@@ -44,7 +44,8 @@ async function report() {
     // Widget windows are app windows with exactly one tab.
     if (w.type === "normal" || !w.tabs || w.tabs.length !== 1) continue;
     const t = w.tabs[0];
-    tabs.push({ tabId: t.id, windowId: w.id, title: t.title || "", url: t.url || "", status: t.status || "" });
+    tabs.push({ tabId: t.id, windowId: w.id, title: t.title || "", url: t.url || "", status: t.status || "",
+      left: w.left, top: w.top, width: w.width, height: w.height });
   }
   send({ type: "tabs", tabs });
 }
@@ -60,6 +61,8 @@ async function onHostMessage(msg) {
     switch (msg.type) {
       case "apply": await apply(msg); break;
       case "reload": await chrome.tabs.reload(msg.tabId); break;
+      // Picks up updated extension files after the app is updated (the app asks when it sees an old version).
+      case "selfReload": setTimeout(() => chrome.runtime.reload(), 200); break;
       case "report": send({ type: "hello", version: chrome.runtime.getManifest().version }); await report(); break;
       case "outline": send({ type: "outline", requestId: msg.requestId, tabId: msg.tabId, items: await outline(msg.tabId) }); return;
     }
@@ -162,6 +165,7 @@ async function retryFailed() {
 self.addEventListener("online", () => setTimeout(retryFailed, 2000));
 chrome.windows.onCreated.addListener(reportSoon);
 chrome.windows.onRemoved.addListener(reportSoon);
+if (chrome.windows.onBoundsChanged) chrome.windows.onBoundsChanged.addListener(reportSoon);
 
 chrome.alarms.create("reconnect", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(() => { if (!port) connect(); else report(); retryFailed(); });

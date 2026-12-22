@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.11.0"
+  #define MyAppVersion "0.12.0"
 #endif
 #ifndef SelfContained
   #define SelfContained "0"
@@ -41,6 +41,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [UninstallDelete]
 Type: files; Name: "{localappdata}\EdgeWidgets\bridge\com.edgewidgets.bridge.json"
@@ -55,14 +56,14 @@ Filename: "{app}\EdgeWidgets.exe"; Description: "Launch EdgeWidgets"; Flags: now
 
 [Code]
 #if SelfContained != "1"
-function IsDotNet8DesktopInstalled(): Boolean;
+function IsDotNet10DesktopInstalled(): Boolean;
 var
   Names: TArrayOfString;
   FindRec: TFindRec;
   I: Integer;
 begin
   Result := False;
-  if FindFirst(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App\8.*'), FindRec) then
+  if FindFirst(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App\10.*'), FindRec) then
   begin
     FindClose(FindRec);
     Result := True;
@@ -72,7 +73,7 @@ begin
   begin
     for I := 0 to GetArrayLength(Names) - 1 do
     begin
-      if Copy(Names[I], 1, 2) = '8.' then
+      if Copy(Names[I], 1, 3) = '10.' then
       begin
         Result := True;
         Exit;
@@ -83,7 +84,7 @@ begin
   begin
     for I := 0 to GetArrayLength(Names) - 1 do
     begin
-      if Copy(Names[I], 1, 2) = '8.' then
+      if Copy(Names[I], 1, 3) = '10.' then
       begin
         Result := True;
         Exit;
@@ -97,12 +98,12 @@ var
   ErrCode: Integer;
 begin
   Result := True;
-  if not WizardSilent() and not IsDotNet8DesktopInstalled() then
+  if not WizardSilent() and not IsDotNet10DesktopInstalled() then
   begin
-    if MsgBox('EdgeWidgets requires the .NET 8 Windows Desktop Runtime (x64), which was not detected.' + #13#10 + #13#10 +
+    if MsgBox('EdgeWidgets requires the .NET 10 Windows Desktop Runtime (x64), which was not detected.' + #13#10 + #13#10 +
               'Open the Microsoft download page now?', mbConfirmation, MB_YESNO) = IDYES then
     begin
-      ShellExec('open', 'https://dotnet.microsoft.com/en-us/download/dotnet/8.0', '', '', SW_SHOW, ewNoWait, ErrCode);
+      ShellExec('open', 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0', '', '', SW_SHOW, ewNoWait, ErrCode);
     end;
   end;
 end;

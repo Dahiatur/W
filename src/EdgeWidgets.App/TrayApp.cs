@@ -261,22 +261,59 @@ internal sealed class TrayApp : ApplicationContext
         if (answer == DialogResult.Yes) Open(u.PageUrl);
     }
 
-    /// <summary>Registers the peek shortcut from the config (again only if it changed).</summary>
-    private void ApplyHotkey()
+    /// <summary>
+    /// Registers the peek shortcut from the config (again only if it changed). Returns a message
+    /// for the person when the shortcut can't be used, else null.
+    /// </summary>
+    private string? ApplyHotkey()
     {
         string wanted = Config.PeekHotkey ?? "";
-        if (wanted == _registeredHotkey) return;
+        if (wanted == _registeredHotkey) return null;
         _registeredHotkey = wanted;
         if (!Hotkey.TryParse(wanted, out var hk, out string? error))
         {
             _shellWindow.SetHotkey(null);
-            if (error is not null) _log.Warn($"peekHotkey: {error}; no shortcut registered");
-            else _log.Info("peek shortcut is off");
-            return;
+            if (error is not null) { _log.Warn($"peekHotkey: {error}; no shortcut registered"); return $"The shortcut isn't valid: {error}."; }
+            _log.Info("peek shortcut is off");
+            return null;
         }
-        if (_shellWindow.SetHotkey(hk)) _log.Info($"peek shortcut: {hk}");
-        else _log.Warn($"peek shortcut {hk} is already used by another app; set another one in peekHotkey");
+        if (_shellWindow.SetHotkey(hk)) { _log.Info($"peek shortcut: {hk}"); return null; }
+        _log.Warn($"peek shortcut {hk} is already used by another app; set another one in peekHotkey");
+        return $"{hk} is already used by another app. Pick another shortcut.";
     }
+
+    /// <summary>Turns the peek shortcut off while the settings window records a new one.</summary>
+    public void SuspendHotkey(bool suspend)
+    {
+        if (suspend) { _shellWindow.SetHotkey(null); _registeredHotkey = null; }
+        else ApplyHotkey();
+    }
+
+    public string ConfigPath => _store.Path;
+    public string LogFolder => _logDir;
+    public bool LogLevelFromCommandLine => _cliLogLevel is not null;
+
+    /// <summary>Saves the general settings from the settings window. Returns a warning, or null when all went fine.</summary>
+    public string? ApplySettings(string peekHotkey, bool closeWidgetsOnExit, bool checkForUpdates, string logLevel)
+    {
+        Config.PeekHotkey = peekHotkey;
+        Config.CloseWidgetsOnExit = closeWidgetsOnExit;
+        bool updatesTurnedOn = checkForUpdates && !Config.CheckForUpdates;
+        Config.CheckForUpdates = checkForUpdates;
+        Config.LogLevel = logLevel;
+        Save(Config);
+        ApplyConfiguredLogLevel(Config);
+        _log.Info($"settings saved: peek={peekHotkey}, closeOnExit={closeWidgetsOnExit}, updates={checkForUpdates}, log={logLevel}");
+        if (updatesTurnedOn) _ = CheckForUpdatesAsync(userAsked: false);
+        _registeredHotkey = null; // force a fresh registration so a clash is reported now
+        return ApplyHotkey();
+    }
+
+    public Task CheckForUpdatesNow() => CheckForUpdatesAsync(userAsked: true);
+    public void OpenConfigFile() => Open(_store.Path);
+    public void OpenLogFolder() => Open(_logDir);
+    public void BackUpToFile() => BackUp();
+    public void RestoreFromFile() => Restore();
 
     /// <summary>The peek shortcut as text for the menu, or null if none is active.</summary>
     private string? ActiveHotkeyText => _shellWindow?.ActiveHotkey?.ToString();
@@ -581,11 +618,56 @@ internal sealed class TrayApp : ApplicationContext
         }
     }
 
+    private (WidgetDefinition Def, int Index)? _lastRemoved;
+
+    /// <summary>The name of the widget that Undo remove would bring back, or null.</summary>
+    public string? LastRemovedName => _lastRemoved?.Def.Name;
+
     public void RemoveWidget(string id)
     {
-        Config.Widgets.RemoveAll(w => w.Id == id);
+        int i = Config.Widgets.FindIndex(w => w.Id == id);
+        if (i < 0) return;
+        _lastRemoved = (Config.Widgets[i], i);
+        Config.Widgets.RemoveAt(i);
         Log($"removed widget {id}");
         Commit();
+    }
+
+    public void UndoRemove()
+    {
+        if (_lastRemoved is not { } r) return;
+        _lastRemoved = null;
+        if (Config.Widgets.Any(w => w.Id == r.Def.Id)) return;
+        Config.Widgets.Insert(Math.Clamp(r.Index, 0, Config.Widgets.Count), r.Def);
+        Log($"brought back widget {r.Def.Id}");
+        Commit();
+    }
+
+    /// <summary>Copies a widget with its style, a little below and right of the original. Returns the new id.</summary>
+    public string? DuplicateWidget(string id)
+    {
+        int i = Config.Widgets.FindIndex(w => w.Id == id);
+        if (i < 0) return null;
+        var copy = WidgetDefinition.CopyOf(Config.Widgets[i]);
+        int step = (int)Math.Round(32 * Math.Max(1, copy.MonitorDpi) / 96.0);
+        copy.X += step;
+        copy.Y += step;
+        copy.Name = Config.Widgets[i].Name + " (copy)";
+        Config.Widgets.Insert(i + 1, copy);
+        Log($"duplicated widget {id} as {copy.Id}");
+        Commit();
+        return copy.Id;
+    }
+
+    /// <summary>Moves a widget up (-1) or down (+1) in the list and the tray menu.</summary>
+    public void MoveWidget(string id, int delta)
+    {
+        int i = Config.Widgets.FindIndex(w => w.Id == id);
+        int j = i + delta;
+        if (i < 0 || j < 0 || j >= Config.Widgets.Count) return;
+        (Config.Widgets[i], Config.Widgets[j]) = (Config.Widgets[j], Config.Widgets[i]);
+        Save(Config);
+        _manager?.Fill();
     }
 
     public void SetEnabled(string id, bool enabled)
@@ -724,7 +806,10 @@ internal sealed class TrayApp : ApplicationContext
         string peekText = ActiveHotkeyText is { } hkText ? $"Show widgets on top\t{hkText}" : "Show widgets on top";
         _menu.Items.Add(peekText, null, (_, _) => _supervisor.Peek());
         _menu.Items.Add(BuildLayoutsMenu());
-        _menu.Items.Add("Settings...", null, (_, _) => ShowManager());
+        _menu.Items.Add("Manage widgets...", null, (_, _) => ShowManager());
+        _menu.Items.Add("Settings...", null, (_, _) => ShowSettings(null));
+        if (LastRemovedName is { } removed)
+            _menu.Items.Add($"Undo remove of \"{removed}\"", null, (_, _) => UndoRemove());
         if (_bridge.OutdatedVersion is { } old)
             _menu.Items.Add(new ToolStripMenuItem($"Edge extension needs a Reload ({old} running, {_bridge.ExpectedVersion} installed)...", null, (_, _) => ShowExtensionSetup())
             { Font = new Font(_menu.Font, FontStyle.Bold) });
@@ -747,6 +832,16 @@ internal sealed class TrayApp : ApplicationContext
         advanced.DropDownItems.Add("Check for updates now", null, async (_, _) => await CheckForUpdatesAsync(userAsked: true));
         _menu.Items.Add(advanced);
         _menu.Items.Add("Quit", null, (_, _) => Quit());
+    }
+
+    private SettingsDialog? _settings;
+
+    public void ShowSettings(IWin32Window? owner)
+    {
+        if (_settings is { IsDisposed: false }) { _settings.Activate(); return; }
+        _settings = new SettingsDialog(this);
+        try { _settings.ShowDialog(owner); }
+        finally { _settings.Dispose(); _settings = null; }
     }
 
     private void ShowManager()

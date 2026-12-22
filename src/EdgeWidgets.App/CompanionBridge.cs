@@ -8,7 +8,7 @@ namespace EdgeWidgets.App;
 
 /// <summary>
 /// The manager's side of the companion extension. Matches the tabs the extension reports to
-/// running widgets (by window title), then applies each widget's zoom and CSS to its tab only,
+/// running widgets (by window title, and by window position when titles repeat), then applies each widget's zoom and CSS to its tab only,
 /// and reloads tabs on request or on the widget's refresh interval, all without focusing them.
 /// </summary>
 internal sealed class CompanionBridge : IDisposable
@@ -135,20 +135,27 @@ internal sealed class CompanionBridge : IDisposable
         var running = _config().Widgets
             .Select(w => _supervisor.Get(w.Id))
             .Where(h => h is { State: WidgetState.Running } && IsWindow(h.Hwnd))
-            .Select(h => (h!.Definition.Id, TitleOf(h.Hwnd)))
+            .Select(h => WindowOf(h!.Definition.Id, h.Hwnd))
             .ToList();
 
         var before = _map.Keys.ToHashSet();
         _map.Clear();
         foreach (var conn in _server.Connections)
         {
-            var unmatched = running.Where(r => !_map.ContainsKey(r.Item1));
+            var unmatched = running.Where(r => !_map.ContainsKey(r.WidgetId));
             foreach (var (id, tab) in BridgeMatcher.Match(unmatched, conn.Tabs))
                 _map[id] = (conn, tab.TabId);
         }
 
         foreach (var id in _map.Keys.Except(before)) _log.Info($"[{id}] linked to its Edge tab through the companion extension");
         ApplyAll();
+    }
+
+    private static WidgetWindow WindowOf(string id, IntPtr hwnd)
+    {
+        GetWindowRect(hwnd, out var r);
+        uint dpi = GetDpiForWindow(hwnd);
+        return new WidgetWindow(id, TitleOf(hwnd), r.Left, r.Top, r.Width, r.Bottom - r.Top, dpi > 0 ? dpi / 96.0 : 1);
     }
 
     private void ApplyAll()

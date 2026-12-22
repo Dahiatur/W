@@ -8,7 +8,7 @@ Turn web apps (Google Calendar, Tasks, Keep, Gmail, ...) into Android-style widg
 desktop, using the user's real Microsoft Edge profile so they stay signed in.
 
 Approach (decided): each widget is an Edge app-mode window
-(`msedge.exe --app=<url> --profile-directory="<Profile>"`). A C# .NET 8 WinForms tray app (the
+(`msedge.exe --app=<url> --profile-directory="<Profile>"`). A C# .NET 10 WinForms tray app (the
 manager) finds the window, strips its frame, clips it to the page area, hides it from the taskbar
 and Alt-Tab, and keeps it on the desktop layer.
 
@@ -32,7 +32,8 @@ Out of scope for now: cross-platform, cloud sync, marketplace, other browsers (t
 | M11 | Extension toolbar button / page menu "Add this page as an EdgeWidgets widget" -> `addWidget` message -> prefilled add dialog (profile learned from widgets linked on the same connection, preset by `WidgetPreset.ForUrl`) | Done (v0.10.0 released) |
 | M12 | Layouts: `layouts`/`activeLayout` in config, `SavedLayout` capture/apply, tray Layouts menu | Done (v0.10.0 released) |
 | M13 | Backup/restore to a JSON file (`ConfigBackup`), tray Advanced menu | Done (v0.10.0 released) |
-| M14 | Extension "hello" with its version; tray/balloon when Edge runs an older copy than the one installed. Tasks compact style (sidebar via `:has`), Gmail rows as two-line cards. Outline also lists tall layout blocks | Done (pending owner review) |
+| M14 | Extension "hello" with its version; tray/balloon when Edge runs an older copy than the one installed. Tasks compact style (sidebar via `:has`), Gmail rows as two-line cards. Outline also lists tall layout blocks | Done (v0.11.0 released) |
+| 0.12 | Roadmap "solid base": .NET 10 (R1); Settings window for every general option with a shortcut recorder (M2, `SettingsDialog`); Duplicate, Move up/down, Undo remove (M3); addresses without https:// (E3, `WidgetAddress`); same-title widgets matched to tabs by window bounds (R2, extension reports `left/top/width/height`, `BridgeMatcher` picks the nearest in DIPs); extension `selfReload` message (for 0.13's automatic Reload); MIT license | Done (pending owner review) |
 
 ### M5 status & future ideas
 
@@ -131,10 +132,10 @@ Config: `%APPDATA%\EdgeWidgets\config.json` (format in [README.md](README.md)), 
 ```powershell
 dotnet build EdgeWidgets.slnx
 dotnet test EdgeWidgets.slnx
-src\EdgeWidgets.App\bin\Debug\net8.0-windows\EdgeWidgets.exe            # add --settings to open the window
-src\EdgeWidgets.App\bin\Debug\net8.0-windows\EdgeWidgets.exe --config <path>   # separate config for testing
-src\EdgeWidgets.App\bin\Debug\net8.0-windows\EdgeWidgets.exe --snapshot-ui <dir>  # render dialogs to PNG
+src\EdgeWidgets.App\bin\Debug\net10.0-windows\EdgeWidgets.exe            # add --settings to open the window
+src\EdgeWidgets.App\bin\Debug\net10.0-windows\EdgeWidgets.exe --config <path>   # separate config for testing
+src\EdgeWidgets.App\bin\Debug\net10.0-windows\EdgeWidgets.exe --snapshot-ui <dir>  # render dialogs to PNG
 ```
 
-The dev machine has only the .NET 10 SDK; it builds `net8.0-windows` fine and the .NET 8 desktop
-runtime is installed. Quit the running manager before building, or its DLLs are locked.
+Since 0.12 the app targets `net10.0-windows` (.NET 8 support ended November 10, 2026). The dev machine
+has the .NET 10 SDK and the .NET 10 desktop runtime. Quit the running manager before building, or its DLLs are locked.

@@ -158,15 +158,28 @@ internal sealed class WidgetEditorDialog : Form
         _refresh.Value = Math.Clamp(_def.RefreshMinutes, 0, 1440);
         _css.Text = _def.Css.Replace("\r\n", "\n").Replace("\n", "\r\n");
 
+        // Tidy the address when leaving the box, and fill in a name if none was typed yet.
+        string autoName = _def.Name;
+        _url.Leave += (_, _) =>
+        {
+            if (!WidgetAddress.TryNormalize(_url.Text, out var typed)) return;
+            _url.Text = typed.ToString();
+            if (string.IsNullOrWhiteSpace(_name.Text) || (isNew && (_name.Text == autoName || _name.Text == "Widget")))
+            {
+                autoName = WidgetAddress.SuggestName(typed);
+                _name.Text = autoName;
+            }
+        };
+
         ok.Click += (_, _) =>
         {
-            if (!Uri.TryCreate(_url.Text.Trim(), UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http"))
+            if (!WidgetAddress.TryNormalize(_url.Text, out var u))
             {
-                MessageBox.Show(this, "Enter a full web address starting with https://", "EdgeWidgets");
+                MessageBox.Show(this, "Enter a web address, such as calendar.google.com", "EdgeWidgets");
                 DialogResult = DialogResult.None;
                 return;
             }
-            _def.Name = string.IsNullOrWhiteSpace(_name.Text) ? u.Host : _name.Text.Trim();
+            _def.Name = string.IsNullOrWhiteSpace(_name.Text) ? WidgetAddress.SuggestName(u) : _name.Text.Trim();
             _def.Url = u.ToString();
             _def.EdgeProfile = ((BrowserProfile)_profile.SelectedItem!).Directory;
             _def.Monitor = _selectedMonitor.DeviceName;

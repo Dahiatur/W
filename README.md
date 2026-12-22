@@ -14,11 +14,12 @@ M1 findings: [FINDINGS.md](FINDINGS.md).
 
 ## Build and run
 
-Needs the .NET 8 desktop runtime and an SDK that can build `net8.0-windows` (8 or later).
+Needs the .NET 10 SDK to build, and the .NET 10 Desktop Runtime (x64) to run the small installer's app.
+The self-contained installer needs no runtime.
 
 ```powershell
 dotnet build EdgeWidgets.slnx
-src\EdgeWidgets.App\bin\Debug\net8.0-windows\EdgeWidgets.exe
+src\EdgeWidgets.App\bin\Debug\net10.0-windows\EdgeWidgets.exe
 ```
 
 On first run it creates `%APPDATA%\EdgeWidgets\config.json` with a Google Calendar (day view)
@@ -34,7 +35,7 @@ Build a per-user Inno Setup installer (installs to `%LOCALAPPDATA%\Programs\Edge
 **Start with Windows** keeps a stable path across updates):
 
 ```powershell
-.\installer\build-installer.ps1                # framework-dependent (~2 MB, needs .NET 8 desktop runtime)
+.\installer\build-installer.ps1                # framework-dependent (~2 MB, needs .NET 10 desktop runtime)
 .\installer\build-installer.ps1 -SelfContained # self-contained (~50 MB, no prerequisites)
 ```
 
@@ -93,6 +94,9 @@ also applies to normal tabs of that site in the same profile.
 
 ## How it behaves
 
+- **Settings.** Tray > Settings has every general option, so config.json never needs editing: the peek shortcut, start with Windows, whether Quit closes the widget windows, the daily update check, log detail, and backup and restore.
+- **Managing widgets.** Tray > Manage widgets lists them. Duplicate copies a widget with its style, Move up and Move down set the order of the list and the tray menu, and Remove can be undone with Undo remove. In the add dialog you can type an address such as `calendar.google.com`; https:// and the name are filled in for you.
+
 - **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.
 - **Companion Edge extension (optional).** Tray > **Set up Edge extension...** explains how to load the
   folder `extension` (installed next to EdgeWidgets.exe) in `edge://extensions` with Developer mode on,
@@ -130,7 +134,7 @@ also applies to normal tabs of that site in the same profile.
   linked to the extension show "(extension)" in their status, and the settings window shows whether the
   extension is connected.
 - **Updates.** Once a day (first check a minute after start) EdgeWidgets asks GitHub for the latest release. If it's newer, a notification appears and the tray menu shows **Update available**, which opens the release page; nothing is downloaded or installed automatically. **Advanced > Check for updates now** checks on demand. Set `checkForUpdates` to false to turn it off. The request carries no personal data.
-- **Peek shortcut.** Press **Win+Ctrl+W** (or tray > Show widgets on top) to bring every widget above your open windows and focus the first one. Press it again, or click any other window, to send them back; focus returns to the window you were using. Change it with `peekHotkey` in the config (for example `"Ctrl+Alt+F9"`, or `"none"` to turn it off). If another app already owns the shortcut, the log says so.
+- **Peek shortcut.** Press **Win+Ctrl+W** (or tray > Show widgets on top) to bring every widget above your open windows and focus the first one. Press it again, or click any other window, to send them back; focus returns to the window you were using. Change it in tray > Settings: click the shortcut box and press the new keys, or choose No shortcut. If another app already owns the shortcut, Settings tells you so.
 - **Edit layout snapping & nudging.** Dragging or resizing in Edit layout snaps to monitor working-area edges, a 24 logical-px screen margin, and other widgets (aligned edges and a 12 logical-px gap); hold `Alt` to move freely. Arrow keys nudge by 1 px (`Shift+Arrow` by 10 px, `Ctrl+Arrow` to resize), and small intentional edge overhangs (up to 32 logical px) are preserved across restarts.
 - **Multi-monitor and mixed DPI.** Widgets can be placed on any monitor and dragged between monitors in Edit layout. If a widget's monitor is unplugged, it is temporarily moved onto the primary screen without overwriting its saved placement, so plugging the monitor back in restores it. If a monitor's DPI changes, the widget scales its size while keeping its top-left corner in place (clamped only if needed to stay on screen) and re-measures Edge's title-bar insets.
 - **Desktop layer & Explorer recovery.** Widgets sit under all normal windows, show over the desktop on Win+D or when
@@ -153,3 +157,7 @@ Log: `%APPDATA%\EdgeWidgets\logs\edgewidgets.log`.
 | `src/EdgeWidgets.App` | Tray manager (`EdgeWidgets.exe`) |
 | `src/EdgeWidgets.Spike` | M1 test harness (`selftest`, `manual`, `run`) |
 | `tests/EdgeWidgets.Tests` | Unit tests (`dotnet test EdgeWidgets.slnx`) |
+
+## License
+
+EdgeWidgets is released under the [MIT License](LICENSE).

@@ -67,8 +67,13 @@ public static class NativeMessageFraming
     }
 }
 
-/// <summary>A tab of a single-tab app window, as the extension reports it.</summary>
-public sealed record BridgeTab(int TabId, int WindowId, string Title, string Url, string Status);
+/// <summary>A tab of a single-tab app window, as the extension reports it.
+/// Left/Top/Width/Height are the window's bounds in Edge's screen DIPs (extension 0.12 and later).</summary>
+public sealed record BridgeTab(int TabId, int WindowId, string Title, string Url, string Status,
+    int? Left = null, int? Top = null, int? Width = null, int? Height = null);
+
+/// <summary>A running widget window as the manager sees it: physical-pixel bounds and its DPI scale.</summary>
+public readonly record struct WidgetWindow(string WidgetId, string Title, int X, int Y, int Width, int Height, double Scale);
 
 /// <summary>Messages between the extension and the manager (camelCase JSON, field "type").</summary>
 public sealed class BridgeMessage
@@ -114,19 +119,41 @@ public sealed class BridgeMessage
 /// </summary>
 public static class BridgeMatcher
 {
+    /// <summary>Pairs widgets with tabs by exact title only (older extensions report no bounds).</summary>
     public static Dictionary<string, BridgeTab> Match(IEnumerable<(string WidgetId, string WindowTitle)> widgets,
-        IEnumerable<BridgeTab> tabs)
+        IEnumerable<BridgeTab> tabs) =>
+        Match(widgets.Select(w => new WidgetWindow(w.WidgetId, w.WindowTitle, 0, 0, 0, 0, 1)), tabs);
+
+    /// <summary>
+    /// Pairs widgets with tabs by exact title. When several tabs share a title, the one whose window
+    /// bounds are closest to the widget's (converted to DIPs) wins, so two widgets of the same page
+    /// never swap zoom and style. Tabs without bounds fall back to the first free one.
+    /// </summary>
+    public static Dictionary<string, BridgeTab> Match(IEnumerable<WidgetWindow> widgets, IEnumerable<BridgeTab> tabs)
     {
         var free = tabs.Where(t => !string.IsNullOrEmpty(t.Title)).ToList();
+        var list = widgets.Where(w => !string.IsNullOrEmpty(w.Title)).ToList();
         var result = new Dictionary<string, BridgeTab>();
-        foreach (var (id, title) in widgets)
+
+        // Every (widget, tab) pair with the same title, best fit first; greedy pick is enough here.
+        var pairs = new List<(double Cost, int W, BridgeTab Tab)>();
+        for (int i = 0; i < list.Count; i++)
+            foreach (var t in free)
+                if (t.Title == list[i].Title) pairs.Add((Distance(list[i], t), i, t));
+        var usedTabs = new HashSet<int>();
+        foreach (var (_, i, tab) in pairs.OrderBy(p => p.Cost).ThenBy(p => p.W))
         {
-            if (string.IsNullOrEmpty(title)) continue;
-            int i = free.FindIndex(t => t.Title == title);
-            if (i < 0) continue;
-            result[id] = free[i];
-            free.RemoveAt(i);
+            if (result.ContainsKey(list[i].WidgetId) || !usedTabs.Add(tab.TabId)) continue;
+            result[list[i].WidgetId] = tab;
         }
         return result;
+    }
+
+    /// <summary>How far apart a widget and a tab's window are, in DIPs; 0 when the tab has no bounds.</summary>
+    public static double Distance(WidgetWindow w, BridgeTab t)
+    {
+        if (t.Left is not { } l || t.Top is not { } top || t.Width is not { } tw || t.Height is not { } th) return 0;
+        double s = w.Scale > 0 ? w.Scale : 1;
+        return Math.Abs(w.X / s - l) + Math.Abs(w.Y / s - top) + Math.Abs(w.Width / s - tw) + Math.Abs(w.Height / s - th);
     }
 }
