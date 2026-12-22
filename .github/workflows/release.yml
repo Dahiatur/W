@@ -50,6 +50,8 @@ jobs:
           **EdgeWidgets-Setup-$version.exe** is the small installer and needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64).
           **EdgeWidgets-Setup-$version-self-contained.exe** works on any 64-bit Windows 10/11 PC with nothing else installed.
 
-          Installing over an older version keeps your widgets and settings.
+          Installing over an older version keeps your widgets and settings. From 0.13 on, EdgeWidgets can also update itself: click Update now when it tells you about a new version.
+
+          **"Windows protected your PC"?** The installer isn't signed with a paid certificate, so Microsoft Defender SmartScreen may warn about it. Click **More info**, then **Run anyway**. You can check the download against the SHA-256 shown next to each file on this page.
           "@
           gh release create $tag (Get-ChildItem dist\*.exe).FullName --title "EdgeWidgets $version" --notes $notes --generate-notes

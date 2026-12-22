@@ -67,6 +67,16 @@ public static class NativeMessageFraming
     }
 }
 
+public static class BridgeVersions
+{
+    /// <summary>The first extension version that understands the "selfReload" message.</summary>
+    public static readonly Version SelfReloadSince = new(0, 12, 0);
+
+    /// <summary>True when the running extension is older than the installed one and can reload itself.</summary>
+    public static bool ShouldSelfReload(string? running, string? installed) =>
+        Version.TryParse(running, out var r) && Version.TryParse(installed, out var i) && r < i && r >= SelfReloadSince;
+}
+
 /// <summary>A tab of a single-tab app window, as the extension reports it.
 /// Left/Top/Width/Height are the window's bounds in Edge's screen DIPs (extension 0.12 and later).</summary>
 public sealed record BridgeTab(int TabId, int WindowId, string Title, string Url, string Status,

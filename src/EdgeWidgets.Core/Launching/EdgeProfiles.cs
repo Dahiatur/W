@@ -48,6 +48,19 @@ public static class EdgeProfiles
         return list.OrderBy(p => p.Directory == "Default" ? -1 : ProfileNumber(p.Directory)).ThenBy(p => p.Directory).ToList();
     }
 
+    /// <summary>The profile folder Edge used last ("profile.last_used" in Local State), or null.</summary>
+    public static string? LastUsed(string? localStatePath = null)
+    {
+        try
+        {
+            using var fs = new FileStream(localStatePath ?? DefaultLocalStatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var doc = JsonDocument.Parse(fs);
+            return doc.RootElement.TryGetProperty("profile", out var p) && p.TryGetProperty("last_used", out var l) &&
+                   l.ValueKind == JsonValueKind.String ? l.GetString() : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
     private static int ProfileNumber(string dir) =>
         dir.StartsWith("Profile ", StringComparison.OrdinalIgnoreCase) && int.TryParse(dir[8..], out int n) ? n : int.MaxValue;
 }

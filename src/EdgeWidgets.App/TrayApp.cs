@@ -169,7 +169,36 @@ internal sealed class TrayApp : ApplicationContext
         };
         _supervisor.Tick();
 
-        if (showManager || Config.Widgets.Count == 0) ShowManager();
+        if (_firstRun)
+        {
+            var once = new System.Windows.Forms.Timer { Interval = 800 };
+            once.Tick += (_, _) => { once.Dispose(); ShowWelcome(); };
+            once.Start();
+        }
+        else if (showManager || Config.Widgets.Count == 0) ShowManager();
+    }
+
+    private bool _firstRun;
+
+    /// <summary>The first-run guide: profile, widgets placed for you, then the extension guide.</summary>
+    private void ShowWelcome()
+    {
+        using var dlg = new WelcomeDialog(EdgeProfiles.Read());
+        if (dlg.ShowDialog() != DialogResult.OK || dlg.Picks.Count == 0)
+        {
+            _log.Info("welcome guide skipped");
+            ShowManager();
+            return;
+        }
+        var mon = MonitorLayout.Primary(MonitorLayout.QueryAll());
+        var wa = mon.WorkingArea;
+        var placed = FirstRun.Place(dlg.Picks, Rectangle.FromLTRB(wa.Left, wa.Top, wa.Right, wa.Bottom), mon.Scale, mon.DeviceName, mon.Dpi, dlg.Profile.Directory);
+        Config.Widgets.AddRange(placed);
+        _log.Info($"welcome guide: added {placed.Count} widget(s) for profile {dlg.Profile.Directory}");
+        if (dlg.StartWithWindows) SetAutostart(true);
+        Commit();
+        if (dlg.SetUpExtension) ShowExtensionSetup();
+        _tray.ShowBalloonTip(6000, "EdgeWidgets", "Your widgets are opening. Right-click this icon for Settings, Edit layout and more.", ToolTipIcon.Info);
     }
 
     private void Log(string m) => _log.Info(m);
@@ -254,11 +283,27 @@ internal sealed class TrayApp : ApplicationContext
     private void OfferUpdate()
     {
         if (_available is not { } u) return;
-        var answer = MessageBox.Show(
-            $"EdgeWidgets {u.Version} is available (you have {EdgeWidgets.Core.Updates.UpdateChecker.Normalize(CurrentVersion)}).\n\n" +
-            "Open the release page to download the installer? Your widgets and settings are kept when you install it.",
-            "EdgeWidgets update", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-        if (answer == DialogResult.Yes) Open(u.PageUrl);
+        bool selfContained = File.Exists(Path.Combine(AppContext.BaseDirectory, "coreclr.dll"));
+        var installer = u.InstallerFor(selfContained);
+        using var dlg = new UpdateDialog(u, EdgeWidgets.Core.Updates.UpdateChecker.Normalize(CurrentVersion), installer);
+        if (dlg.ShowDialog() != DialogResult.OK || dlg.DownloadedInstaller is not { } setup)
+        {
+            if (dlg.OpenReleasePage) Open(u.PageUrl);
+            return;
+        }
+        _log.Info($"installing update {u.Version} from {setup}");
+        try
+        {
+            // /restart=1 makes the installer start the new version when it's done (see EdgeWidgets.iss).
+            Process.Start(new ProcessStartInfo(setup, "/SILENT /SUPPRESSMSGBOXES /NORESTART /restart=1") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _log.Error("couldn't start the installer", ex);
+            MessageBox.Show("Couldn't start the installer: " + ex.Message, "EdgeWidgets update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        Quit(closeWidgetsOverride: false); // widgets stay open; the new version adopts them
     }
 
     /// <summary>
@@ -357,18 +402,9 @@ internal sealed class TrayApp : ApplicationContext
         }
         if (createIfEmpty && !File.Exists(_store.Path) && cfg.Widgets.Count == 0)
         {
-            var mon = MonitorLayout.Primary(MonitorLayout.QueryAll());
-            var wa = mon.WorkingArea;
-            double scale = mon.Scale;
-            var preset = WidgetPreset.All[0];
-            var w = preset.ToDefinition(0, 0, scale);
-            w.X = wa.Right - w.Width - (int)Math.Round(24 * scale);
-            w.Y = wa.Top + (int)Math.Round(24 * scale);
-            w.Monitor = mon.DeviceName;
-            w.MonitorDpi = mon.Dpi;
-            cfg.Widgets.Add(w);
+            _firstRun = true; // the welcome guide picks the widgets
             Save(cfg);
-            Log($"created {_store.Path} with a Google Calendar widget");
+            Log($"created {_store.Path}; first run");
         }
         return cfg;
     }

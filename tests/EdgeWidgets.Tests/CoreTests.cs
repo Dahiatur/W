@@ -861,3 +861,90 @@ public sealed class ZeroTwelveTests
         Assert.Contains($"<Version>{ext}</Version>", app);
     }
 }
+
+public sealed class ZeroThirteenTests
+{
+    [Fact]
+    public void First_run_widgets_are_placed_from_the_right_without_overlapping()
+    {
+        var wa = System.Drawing.Rectangle.FromLTRB(0, 0, 1920, 1140);
+        var picks = new[] { WidgetPreset.All[0], WidgetPreset.All[4], WidgetPreset.All[6] };
+        var placed = FirstRun.Place(picks, wa, 1.25, @"\\.\DISPLAY1", 120, "Profile 1");
+        Assert.Equal(3, placed.Count);
+        Assert.All(placed, w =>
+        {
+            Assert.True(wa.Contains(new System.Drawing.Rectangle(w.X, w.Y, w.Width, w.Height)));
+            Assert.Equal("Profile 1", w.EdgeProfile);
+            Assert.Equal(120, w.MonitorDpi);
+        });
+        Assert.Equal(1920 - 20, placed[0].X + placed[0].Width); // 16 px gap at 125%
+        for (int i = 0; i < placed.Count; i++)
+            for (int j = i + 1; j < placed.Count; j++)
+                Assert.False(new System.Drawing.Rectangle(placed[i].X, placed[i].Y, placed[i].Width, placed[i].Height)
+                    .IntersectsWith(new System.Drawing.Rectangle(placed[j].X, placed[j].Y, placed[j].Width, placed[j].Height)));
+        Assert.Equal(WidgetPreset.All[6].Css, placed[2].Css);
+    }
+
+    [Fact]
+    public void First_run_wraps_to_a_new_row_on_a_small_screen()
+    {
+        var wa = new System.Drawing.Rectangle(0, 0, 1000, 1400);
+        var placed = FirstRun.Place(new[] { WidgetPreset.All[0], WidgetPreset.All[0], WidgetPreset.All[0] }, wa, 1, "D", 96, "Default");
+        Assert.True(placed[2].Y > placed[0].Y);
+        Assert.True(placed[2].X + placed[2].Width <= 1000);
+    }
+
+    private const string Release = """
+        { "tag_name": "v9.9.0", "html_url": "https://github.com/Dahiatur/W/releases/tag/v9.9.0",
+          "assets": [
+            { "name": "EdgeWidgets-Setup-9.9.0-self-contained.exe", "browser_download_url": "https://github.com/Dahiatur/W/releases/download/v9.9.0/EdgeWidgets-Setup-9.9.0-self-contained.exe", "digest": "sha256:AAAA" },
+            { "name": "EdgeWidgets-Setup-9.9.0.exe", "browser_download_url": "https://github.com/Dahiatur/W/releases/download/v9.9.0/EdgeWidgets-Setup-9.9.0.exe", "digest": "sha256:bbbb" } ] }
+        """;
+
+    [Fact]
+    public void Both_installers_and_their_checksums_are_read()
+    {
+        var u = EdgeWidgets.Core.Updates.UpdateChecker.Parse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Release)), new Version(0, 13, 0))!;
+        Assert.Equal("bbbb", u.InstallerFor(selfContained: false)!.Sha256);
+        Assert.Equal("aaaa", u.InstallerFor(selfContained: true)!.Sha256);
+        Assert.EndsWith("9.9.0.exe", u.InstallerUrl);
+    }
+
+    [Theory]
+    [InlineData("https://github.com/Dahiatur/W/releases/download/v1.0.0/EdgeWidgets-Setup-1.0.0.exe", true)]
+    [InlineData("http://github.com/Dahiatur/W/releases/download/v1.0.0/x.exe", false)]
+    [InlineData("https://github.com/someone/else/releases/download/v1.0.0/x.exe", false)]
+    [InlineData("https://evil.example/Dahiatur/W/releases/download/v1.0.0/x.exe", false)]
+    public void Only_this_repository_s_release_downloads_are_trusted(string url, bool ok) =>
+        Assert.Equal(ok, EdgeWidgets.Core.Updates.UpdateDownloader.IsTrustedUrl(url));
+
+    [Fact]
+    public async Task A_download_with_the_wrong_checksum_is_refused_and_deleted()
+    {
+        var handler = new FixedHandler("hello");
+        var dl = new EdgeWidgets.Core.Updates.UpdateDownloader(new HttpClient(handler));
+        string dir = Path.Combine(Path.GetTempPath(), "ew-dl-" + Guid.NewGuid().ToString("N"));
+        var bad = new EdgeWidgets.Core.Updates.ReleaseInstaller("x.exe", "https://github.com/Dahiatur/W/releases/download/v1/x.exe", "00");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => dl.DownloadAsync(bad, dir));
+        Assert.False(File.Exists(Path.Combine(dir, "x.exe")));
+
+        string good = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("hello"u8.ToArray())).ToLowerInvariant();
+        string path = await dl.DownloadAsync(bad with { Sha256 = good }, dir);
+        Assert.Equal("hello", File.ReadAllText(path));
+        Directory.Delete(dir, true);
+    }
+
+    [Theory]
+    [InlineData("0.12.0", "0.13.0", true)]
+    [InlineData("0.11.0", "0.13.0", false)] // 0.11 can't reload itself
+    [InlineData("0.13.0", "0.13.0", false)]
+    [InlineData(null, "0.13.0", false)]
+    public void Only_extensions_that_know_how_are_asked_to_reload(string? running, string installed, bool expected) =>
+        Assert.Equal(expected, EdgeWidgets.Core.Bridge.BridgeVersions.ShouldSelfReload(running, installed));
+
+    private sealed class FixedHandler(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
+    }
+}

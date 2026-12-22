@@ -53,6 +53,16 @@ internal sealed class CompanionBridge : IDisposable
 
     public bool IsLinked(string widgetId) => _map.ContainsKey(widgetId);
 
+    /// <summary>
+    /// The Edge profiles that shown widgets use, and whether the extension is working in each
+    /// (a widget of that profile is linked to its tab). A profile with no running widget yet counts as not known.
+    /// </summary>
+    public IReadOnlyList<(string Profile, bool Connected)> ProfileStatus() =>
+        _config().Widgets.Where(w => w.Enabled)
+            .GroupBy(w => string.IsNullOrWhiteSpace(w.EdgeProfile) ? "Default" : w.EdgeProfile, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (g.Key, g.Any(w => _map.ContainsKey(w.Id))))
+            .ToList();
+
     /// <summary>The extension version shipped with this app (from extension\manifest.json).</summary>
     public string? ExpectedVersion { get; } = BridgeRegistration.ReadExtensionVersion(
         BridgeRegistration.FindExtensionFolder(AppContext.BaseDirectory));
@@ -93,12 +103,28 @@ internal sealed class CompanionBridge : IDisposable
         return n;
     }
 
+    private readonly HashSet<string> _selfReloadAsked = new();
+
+    /// <summary>
+    /// Asks an outdated extension (0.12 or later knows how) to reload itself, so Edge picks up the
+    /// files the app update installed without a click in edge://extensions. Once per old version,
+    /// so an extension loaded from some other folder can't loop.
+    /// </summary>
+    private void TrySelfReload(BridgeConnection conn, string? running)
+    {
+        if (!BridgeVersions.ShouldSelfReload(running, ExpectedVersion)) return;
+        if (!_selfReloadAsked.Add(running!)) return;
+        _log.Info($"asking companion extension {running} to reload itself to pick up {ExpectedVersion}");
+        conn.Send(new BridgeMessage { Type = "selfReload" });
+    }
+
     private void OnMessage(BridgeConnection conn, BridgeMessage msg)
     {
         if (msg.Type == "hello")
         {
             conn.Version = msg.Version;
             _log.Info($"companion extension {msg.Version} (installed with the app: {ExpectedVersion ?? "unknown"})");
+            TrySelfReload(conn, msg.Version);
         }
         else if (msg.Type == "tabs" && msg.Tabs is not null)
         {

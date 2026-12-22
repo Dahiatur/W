@@ -22,14 +22,22 @@ dotnet build EdgeWidgets.slnx
 src\EdgeWidgets.App\bin\Debug\net10.0-windows\EdgeWidgets.exe
 ```
 
-On first run it creates `%APPDATA%\EdgeWidgets\config.json` with a Google Calendar (day view)
-widget at the top right of the main screen. A tray icon shows each widget's status and has
+On first run it creates `%APPDATA%\EdgeWidgets\config.json` and opens the welcome guide, which
+places the widgets you pick along the right side of the main screen. A tray icon shows each widget's status and has
 **Reload config**, **Open config file**, **Open log folder** and **Quit**.
 
 Use `--config <path>` to run with another config file (one manager per config file), and
 `--log-level <debug|info|warn|error>` to override the log level.
 
-## Installer
+## Installing
+
+Download **EdgeWidgets-Setup-x.y.z.exe** (needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)) or the larger **-self-contained** one (needs nothing) from the [latest release](https://github.com/Dahiatur/W/releases/latest) and run it. On first start a short guide asks which Edge profile you use and which widgets you want, places them for you, and then shows how to add the extension.
+
+**"Windows protected your PC".** The installer isn't signed with a paid code-signing certificate, so Microsoft Defender SmartScreen may show this warning. Click **More info**, then **Run anyway**. To check the file first, compare its SHA-256 (`Get-FileHash .\EdgeWidgets-Setup-x.y.z.exe`) with the one shown next to the download on the release page.
+
+**Updates.** EdgeWidgets checks for a new version once a day (you can turn this off in Settings). Click **Update now** and it downloads the installer, checks its SHA-256 against the release, installs it and restarts, keeping your widgets.
+
+## Building the installer
 
 Build a per-user Inno Setup installer (installs to `%LOCALAPPDATA%\Programs\EdgeWidgets` so
 **Start with Windows** keeps a stable path across updates):
@@ -98,18 +106,20 @@ also applies to normal tabs of that site in the same profile.
 - **Managing widgets.** Tray > Manage widgets lists them. Duplicate copies a widget with its style, Move up and Move down set the order of the list and the tray menu, and Remove can be undone with Undo remove. In the add dialog you can type an address such as `calendar.google.com`; https:// and the name are filled in for you.
 
 - **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.
-- **Companion Edge extension (optional).** Tray > **Set up Edge extension...** explains how to load the
-  folder `extension` (installed next to EdgeWidgets.exe) in `edge://extensions` with Developer mode on,
-  once per Edge profile your widgets use. With it, each widget's zoom applies to that widget only (not
+- **Companion Edge extension (optional).** The extension ships with EdgeWidgets (folder `extension`
+  next to EdgeWidgets.exe). Tray > **Set up Edge extension...** walks through adding it, with a drawing
+  for each step: it opens `edge://extensions` in the right Edge profile, copies the folder's address
+  for **Load unpacked**, and checks the connection at the end. Do it once per Edge profile your widgets use. With it, each widget's zoom applies to that widget only (not
   to normal tabs of the same site), **Custom CSS** in the widget dialog is applied to the page, **Refresh
   every N minutes** works, and **Refresh now** reloads in the background without taking focus. The
   extension talks to EdgeWidgets through Edge native messaging (EdgeWidgets registers itself under
   `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.edgewidgets.bridge`); it only acts on tabs the
-  app names and doesn't read page content. Widgets are matched to tabs by window title, so two widgets
-  showing exactly the same title may swap settings. Without the extension everything else works as
+  app names and doesn't read page content. Widgets are matched to tabs by window title, and by window
+  position when two widgets show the same title. Without the extension everything else works as
   before. If you zoomed a widget before installing it, press Ctrl+0 in a normal tab of that site once to
-  reset Edge's remembered zoom there. After updating EdgeWidgets, click **Reload** on the extension in
-  `edge://extensions` (or restart Edge) so Edge picks up the new extension files.
+  reset Edge's remembered zoom there. After an update, EdgeWidgets asks the extension to reload itself
+  so Edge picks up the new files (extension 0.12 and later). Coming from 0.11 or older, click **Reload** on
+  the extension in `edge://extensions` once.
 - **Compact styles (needs the extension).** The Google Calendar, Tasks, Keep and Gmail presets come
   with CSS that hides Google's top bar (and, in Calendar, the Create button; in Tasks, the sidebar of
   lists; in Gmail, the folder list, with each message shown as a two-line card) so the widget shows

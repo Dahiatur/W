@@ -2,7 +2,7 @@ param(
     [switch]$SelfContained,
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
-    [string]$Version = "0.12.0"
+    [string]$Version = "0.13.0"
 )
 
 $ErrorActionPreference = "Stop"

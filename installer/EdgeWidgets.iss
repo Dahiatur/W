@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.12.0"
+  #define MyAppVersion "0.13.0"
 #endif
 #ifndef SelfContained
   #define SelfContained "0"
@@ -53,8 +53,15 @@ Name: "{autoprograms}\EdgeWidgets"; Filename: "{app}\EdgeWidgets.exe"
 
 [Run]
 Filename: "{app}\EdgeWidgets.exe"; Description: "Launch EdgeWidgets"; Flags: nowait postinstall skipifsilent
+; One-click updates from the app run the installer with /SILENT /restart=1 and quit; this starts the new version.
+Filename: "{app}\EdgeWidgets.exe"; Flags: nowait; Check: RestartRequested
 
 [Code]
+function RestartRequested(): Boolean;
+begin
+  Result := ExpandConstant('{param:restart|0}') = '1';
+end;
+
 #if SelfContained != "1"
 function IsDotNet10DesktopInstalled(): Boolean;
 var

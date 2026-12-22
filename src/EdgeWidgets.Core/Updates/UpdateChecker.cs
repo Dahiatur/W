@@ -3,13 +3,21 @@ using System.Text.Json;
 
 namespace EdgeWidgets.Core.Updates;
 
+/// <summary>An installer attached to a release, with the SHA-256 GitHub reports for it (hex, or null if none).</summary>
+public sealed record ReleaseInstaller(string Name, string Url, string? Sha256);
+
 /// <summary>A published release newer than the running version.</summary>
-public sealed record AvailableUpdate(Version Version, string Tag, string PageUrl, string? InstallerUrl);
+public sealed record AvailableUpdate(Version Version, string Tag, string PageUrl, string? InstallerUrl,
+    ReleaseInstaller? Installer = null, ReleaseInstaller? SelfContainedInstaller = null)
+{
+    /// <summary>The installer that matches how this copy was installed.</summary>
+    public ReleaseInstaller? InstallerFor(bool selfContained) => selfContained ? SelfContainedInstaller : Installer;
+}
 
 /// <summary>
 /// Asks GitHub for the latest release of the EdgeWidgets repository and compares its tag
 /// (such as "v0.7.0") with the running version. Sends nothing but a generic User-Agent.
-/// Never downloads or installs anything itself: the tray only links to the release page.
+/// Downloading and installing happen only when the person clicks Update (see UpdateDownloader).
 /// </summary>
 public sealed class UpdateChecker
 {
@@ -51,19 +59,22 @@ public sealed class UpdateChecker
         if (version <= Normalize(current)) return null;
 
         string page = Str(root, "html_url") ?? ReleasesPage;
-        string? installer = null;
+        ReleaseInstaller? small = null, full = null;
         if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
         {
             foreach (var a in assets.EnumerateArray())
             {
                 string? name = Str(a, "name");
-                if (name is null || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
-                if (name.Contains("self-contained", StringComparison.OrdinalIgnoreCase)) continue;
-                installer = Str(a, "browser_download_url");
-                break;
+                string? url = Str(a, "browser_download_url");
+                if (name is null || url is null || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                string? digest = Str(a, "digest");
+                string? sha = digest is not null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest[7..].ToLowerInvariant() : null;
+                var inst = new ReleaseInstaller(name, url, sha);
+                if (name.Contains("self-contained", StringComparison.OrdinalIgnoreCase)) full ??= inst;
+                else small ??= inst;
             }
         }
-        return new AvailableUpdate(version, tag, page, installer);
+        return new AvailableUpdate(version, tag, page, small?.Url, small, full);
     }
 
     /// <summary>Accepts "v1.2.3", "1.2.3" or "1.2"; rejects anything else.</summary>

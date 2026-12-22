@@ -67,6 +67,13 @@ internal static class Program
             Shot(new WidgetEditorDialog(new EdgeWidgets.Core.Config.WidgetDefinition(), isNew: true), "add-dialog");
             Shot(new WidgetEditorDialog(sample, isNew: false), "edit-dialog");
             Shot(new EditOverlay(sample, _ => { }, _ => { }, () => { }) { Opacity = 1 }, "edit-overlay");
+            Shot(new WelcomeDialog(EdgeProfiles.Read()), "welcome");
+            for (int step = 0; step <= 5; step++)
+            {
+                var f = new Form { FormBorderStyle = FormBorderStyle.None, AutoScaleMode = AutoScaleMode.Dpi, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+                f.Controls.Add(ExtensionSetupDialog.PictureFor(step, done: step == 4));
+                Shot(f, $"extension-step{step}");
+            }
             return 0;
         }
 
