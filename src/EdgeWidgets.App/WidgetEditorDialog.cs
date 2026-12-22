@@ -23,6 +23,10 @@ internal sealed class WidgetEditorDialog : Form
     private readonly CheckBox _enabled = new() { Text = "Show this widget", AutoSize = true };
     private readonly NumericUpDown _refresh = new() { Minimum = 0, Maximum = 1440, Width = 80 };
     private readonly NumericUpDown _home = new() { Minimum = 0, Maximum = 1440, Width = 80 };
+    private readonly ComboBox _look = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+    private readonly TextBox _part = new() { Dock = DockStyle.Fill, PlaceholderText = "the whole page (pick a part from the widget's menu)" };
+    private static readonly (string Value, string Label)[] LookChoices =
+        { ("", "Site's own"), ("auto", "Follow Windows"), ("dark", "Dark"), ("light", "Light") };
     private readonly System.Windows.Forms.Timer _previewTimer = new() { Interval = 250 };
 
     /// <summary>
@@ -122,6 +126,9 @@ internal sealed class WidgetEditorDialog : Form
         homeRow.Controls.Add(_home);
         homeRow.Controls.Add(new Label { Text = "idle minutes on another page (0 = never)", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
         Row("Go back to its page", homeRow);
+        foreach (var (_, label) in LookChoices) _look.Items.Add(label);
+        Row("Light or dark", _look);
+        Row("Show only", _part);
         Row("Custom CSS", _css);
         var compact = new LinkLabel { Text = "Use the compact style for this site", AutoSize = true, Margin = new Padding(0, 2, 0, 4) };
         compact.LinkClicked += (_, _) =>
@@ -170,6 +177,9 @@ internal sealed class WidgetEditorDialog : Form
         _enabled.Checked = _def.Enabled;
         _refresh.Value = Math.Clamp(_def.RefreshMinutes, 0, 1440);
         _home.Value = Math.Clamp(_def.HomeAfterMinutes, 0, 1440);
+        int li = Array.FindIndex(LookChoices, l => l.Value == _def.Look);
+        _look.SelectedIndex = li < 0 ? 0 : li;
+        _part.Text = _def.FocusSelector;
 
         if (!isNew)
         {
@@ -183,6 +193,8 @@ internal sealed class WidgetEditorDialog : Form
             _opacity.ValueChanged += (_, _) => Changed();
             _corners.ValueChanged += (_, _) => Changed();
             _css.TextChanged += (_, _) => Changed();
+            _look.SelectedIndexChanged += (_, _) => Changed();
+            _part.TextChanged += (_, _) => Changed();
         }
         _css.Text = _def.Css.Replace("\r\n", "\n").Replace("\n", "\r\n");
 
@@ -219,6 +231,16 @@ internal sealed class WidgetEditorDialog : Form
             _def.Enabled = _enabled.Checked;
             _def.RefreshMinutes = (int)_refresh.Value;
             _def.HomeAfterMinutes = (int)_home.Value;
+            _def.Look = LookChoices[Math.Max(0, _look.SelectedIndex)].Value;
+            string part = _part.Text.Trim();
+            if (part.Length > 0 && !WidgetFocus.IsSafeSelector(part))
+            {
+                MessageBox.Show(this, "\"Show only\" must be a CSS selector, without { } ; < or @.", "EdgeWidgets");
+                DialogResult = DialogResult.None;
+                return;
+            }
+            if (part != _def.FocusSelector) _def.FocusBackground = "";
+            _def.FocusSelector = part;
             _def.Css = _css.Text.Replace("\r\n", "\n").Trim();
         };
     }
@@ -231,6 +253,9 @@ internal sealed class WidgetEditorDialog : Form
         d.Opacity = _opacity.Value / 100.0;
         d.CornerRadius = (int)_corners.Value;
         d.Css = _css.Text.Replace("\r\n", "\n").Trim();
+        d.Look = LookChoices[Math.Max(0, _look.SelectedIndex)].Value;
+        string part = _part.Text.Trim();
+        d.FocusSelector = WidgetFocus.IsSafeSelector(part) ? part : "";
         return d;
     }
 

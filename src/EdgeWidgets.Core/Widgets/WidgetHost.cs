@@ -200,10 +200,37 @@ public sealed class WidgetHost
     }
 
     /// <summary>Places the window so its page area covers the target rect, then clips and fades it.</summary>
+    private bool _parked;
+
+    /// <summary>
+    /// A stacked widget that isn't the one showing: its window stays open (so flipping to it is
+    /// instant) but sits far off screen. Its saved place is not changed.
+    /// </summary>
+    public bool Parked
+    {
+        get => _parked;
+        set
+        {
+            if (_parked == value) return;
+            _parked = value;
+            _log(LogLevel.Info, value ? "parked (another widget of its stack is showing)" : "showing (its turn in the stack)");
+            if (State == WidgetState.Running && IsWindow(Hwnd)) ApplyGeometry();
+        }
+    }
+
+    /// <summary>How far off screen a parked widget's window goes.</summary>
+    public const int ParkedX = -30000;
+
     private void ApplyGeometry()
     {
         var target = EffectiveTargetRect;
         _expectedWindowRect = WindowStyler.Expand(target, Insets);
+        if (_parked)
+        {
+            int dx = ParkedX - _expectedWindowRect.Left;
+            _expectedWindowRect.Left += dx;
+            _expectedWindowRect.Right += dx;
+        }
         var w = _expectedWindowRect;
         SetWindowPos(Hwnd, IntPtr.Zero, w.Left, w.Top, w.Width, w.Height, SWP_NOZORDER | SWP_NOACTIVATE);
         WindowStyler.ClipToContent(Hwnd, target, Insets, (int)Math.Round(Definition.CornerRadius * Scale));

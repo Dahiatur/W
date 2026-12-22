@@ -101,6 +101,11 @@ public sealed class BridgeMessage
     public string? Title { get; set; }
     /// <summary>"hello": the extension's version.</summary>
     public string? Version { get; set; }
+    /// <summary>"apply": "", "auto", "dark" or "light".</summary>
+    public string? Look { get; set; }
+    /// <summary>"picked": the CSS selector of the part the person clicked (null if cancelled) and its background.</summary>
+    public string? Selector { get; set; }
+    public string? Background { get; set; }
 
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -117,8 +122,10 @@ public sealed class BridgeMessage
         catch (JsonException) { return null; }
     }
 
-    public static BridgeMessage Apply(int tabId, double zoom, string? css) =>
-        new() { Type = "apply", TabId = tabId, Zoom = zoom, Css = css ?? "" };
+    public static BridgeMessage Apply(int tabId, double zoom, string? css, string? look = null) =>
+        new() { Type = "apply", TabId = tabId, Zoom = zoom, Css = css ?? "", Look = look ?? "", RequestId = "apply" };
+
+    public static BridgeMessage Pick(int tabId, string requestId) => new() { Type = "pick", TabId = tabId, RequestId = requestId };
 
     public static BridgeMessage Reload(int tabId) => new() { Type = "reload", TabId = tabId };
     public static BridgeMessage Navigate(int tabId, string url) => new() { Type = "navigate", TabId = tabId, Url = url };

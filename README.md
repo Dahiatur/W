@@ -109,6 +109,9 @@ also applies to normal tabs of that site in the same profile.
 - **Live preview.** While you edit a widget, zoom, opacity, corners and CSS change on the real widget as you go; Cancel puts it back.
 - **Widget menu button.** Move the mouse over a widget and a small round button appears in its top-right corner, with Refresh, Go back to its page, Edit, Hide and Edit layout. It never moves the widget (turn it off under General).
 - **Go back to its page.** From the menu button or the card's ... menu. In the widget dialog, "Go back to its page" sends a widget back by itself after it has sat on another page (an opened email, a clicked link) for that many idle minutes. Needs the extension; without it, Go back restarts the widget.
+- **Show only part of a page.** From the widget's menu, choose "Show only part of the page...", then click the chart, list or score you want; scroll the wheel to take a bigger part, Esc cancels. The widget then shows just that part, filling the widget. "Show the whole page" undoes it. If the site changes and the part is gone, the whole page shows again. Needs the extension.
+- **Stacks.** In the widget's menu, Stack > "Stack on ..." puts the widget on top of another one: they share one spot and size, one shows at a time, and Stack > "Next in stack" (or "Show ...") flips between them. Moving one in Edit layout moves the stack. "Take out of stack" puts it back beside the others.
+- **Light or dark.** Per widget, from its menu or the widget dialog: the site's own look, Follow Windows, Dark or Light. When the page isn't already that way, its colours are turned around (pictures and video keep their colours). Needs the extension.
 - **Layouts.** The Layouts section lists saved layouts with Switch to, Update with current, Rename and Delete.
 
 - **Locked.** Widgets can't be dragged or resized. If anything moves or resizes one, it is put back.

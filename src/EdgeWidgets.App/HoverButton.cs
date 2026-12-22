@@ -113,10 +113,10 @@ internal sealed class HoverButton : Form
         var def = _app.Config.Widgets.FirstOrDefault(w => w.Id == id);
         if (def is null) return;
         _menu.Items.Clear();
-        _menu.Items.Add(new ToolStripMenuItem(def.Name) { Enabled = false });
+        _menu.Items.Add(new ToolStripMenuItem(def.Name + (def.Stack.Length > 0 ? $"  ({def.Stack})" : "")) { Enabled = false });
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Refresh", null, (_, _) => _app.RefreshWidget(id));
-        _menu.Items.Add("Go back to its page", null, (_, _) => _app.GoHome(id));
+        _app.AddWidgetActions(_menu.Items, id);
         _menu.Items.Add("Edit widget...", null, (_, _) => _app.EditWidget(id, null));
         _menu.Items.Add("Hide", null, (_, _) => _app.SetEnabled(id, false));
         _menu.Items.Add(new ToolStripSeparator());

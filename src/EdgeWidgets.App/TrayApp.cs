@@ -99,6 +99,7 @@ internal sealed class TrayApp : ApplicationContext
         foreach (var w in Config.Widgets) MonitorLayout.StampBaselineIfMissing(w, monitors);
 
         _supervisor.Apply(Config);
+        ApplyStacks();
         _tick = new System.Windows.Forms.Timer { Interval = 1000 };
         _tick.Tick += (_, _) =>
         {
@@ -466,6 +467,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         Save(Config);
         _supervisor.Apply(Config);
+        ApplyStacks();
         _bridge.Rematch();
         _manager?.Fill();
     }
@@ -610,6 +612,7 @@ internal sealed class TrayApp : ApplicationContext
         ApplyHotkey();
         if (_overlays.Count > 0) SetEditMode(false);
         _supervisor.Apply(Config);
+        ApplyStacks();
         _bridge.Rematch();
         _manager?.Fill();
     }
@@ -623,6 +626,7 @@ internal sealed class TrayApp : ApplicationContext
         if (!def.Enabled) return "off";
         string status = _supervisor.Get(id)?.Status ?? "starting";
         if (_bridge.HasFailed(id)) return "page failed to load; retrying when online";
+        if (_supervisor.Get(id)?.Parked == true) return $"in {def.Stack}, behind another widget";
         return _bridge.IsLinked(id) ? status + " (extension)" : status;
     }
 
@@ -853,6 +857,188 @@ internal sealed class TrayApp : ApplicationContext
         }
     }
 
+    // ---------- stacks (W2) ----------
+
+    /// <summary>Parks every stacked widget except the one showing in its stack.</summary>
+    private void ApplyStacks()
+    {
+        var parked = WidgetStacks.Parked(Config);
+        foreach (var h in _supervisor.Hosts) h.Parked = parked.Contains(h.Definition.Id);
+    }
+
+    /// <summary>Shows the next (or previous) widget of the stack this widget is in.</summary>
+    public void FlipStack(string id, int step = 1)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null || def.Stack.Length == 0) return;
+        if (WidgetStacks.Next(Config, def.Stack, step) is not { } shown) return;
+        Log($"stack \"{def.Stack}\": showing {shown}");
+        Save(Config);
+        ApplyStacks();
+        _manager?.Fill();
+    }
+
+    /// <summary>The other widgets of this widget's stack, for menus.</summary>
+    public IReadOnlyList<WidgetDefinition> StackMates(string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null || def.Stack.Length == 0) return Array.Empty<WidgetDefinition>();
+        return WidgetStacks.Groups(Config).TryGetValue(def.Stack, out var m) ? m.Where(w => w.Id != id).ToList() : Array.Empty<WidgetDefinition>();
+    }
+
+    public bool IsShownInStack(string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        return def is not null && !WidgetStacks.Parked(Config).Contains(id);
+    }
+
+    public void ShowInStack(string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null || def.Stack.Length == 0) return;
+        Config.StackShown[def.Stack] = id;
+        Save(Config);
+        ApplyStacks();
+        _manager?.Fill();
+    }
+
+    /// <summary>Puts a widget on top of another one: they share its spot and you flip between them.</summary>
+    public void StackWith(string id, string targetId)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        var target = Config.Widgets.FirstOrDefault(w => w.Id == targetId);
+        if (def is null || target is null || def == target) return;
+        if (_overlays.Count > 0) SetEditMode(false);
+        string name = WidgetStacks.Join(Config, def, target);
+        Log($"widget {id} stacked with {targetId} in \"{name}\"");
+        Commit();
+    }
+
+    public void Unstack(string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null || def.Stack.Length == 0) return;
+        WidgetStacks.Leave(Config, def);
+        // Out of the stack it would sit exactly on its old mates: move it aside a little.
+        int offset = (int)Math.Round(32 * (def.MonitorDpi > 0 ? def.MonitorDpi / 96.0 : 1));
+        def.X -= offset;
+        def.Y += offset;
+        Log($"widget {id} taken out of its stack");
+        Commit();
+    }
+
+    // ---------- part of a page (W1) and light/dark (W4) ----------
+
+    /// <summary>Lets the person click the part of the widget's page to keep; everything else is hidden.</summary>
+    public void PickPart(string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        var host = _supervisor.Get(id);
+        if (def is null || host is null || host.State != WidgetState.Running || host.Parked) return;
+        if (!_bridge.IsLinked(id))
+        {
+            MessageBox.Show("Showing one part of a page needs the Edge extension. Set it up in the manager's Extension section.",
+                "EdgeWidgets", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (def.FocusSelector.Length > 0)
+        {
+            // Pick on the whole page.
+            def.FocusSelector = "";
+            Commit();
+        }
+        if (_overlays.Count > 0) SetEditMode(false);
+        _supervisor.Pin(host.Hwnd);
+        SetForegroundWindow(host.Hwnd);
+        var timeout = new System.Windows.Forms.Timer { Interval = 180_000 };
+        timeout.Tick += (_, _) => { timeout.Dispose(); _supervisor.Unpin(); };
+        timeout.Start();
+        bool started = _bridge.StartPick(id, (selector, background) =>
+        {
+            timeout.Dispose();
+            _supervisor.Unpin();
+            if (selector is null) { Log($"widget {id}: picking cancelled"); return; }
+            if (!WidgetFocus.IsSafeSelector(selector)) { _log.Warn($"widget {id}: picked selector refused: {selector}"); return; }
+            def.FocusSelector = selector;
+            def.FocusBackground = WidgetFocus.IsSafeColour(background) ? background! : "";
+            Log($"widget {id} now shows only {selector}");
+            Commit();
+        });
+        if (!started) { timeout.Dispose(); _supervisor.Unpin(); return; }
+        _tray.ShowBalloonTip(6000, "Pick the part to keep",
+            $"Click the part of \"{def.Name}\" to keep. Scroll to take a bigger part, Esc to cancel.", ToolTipIcon.Info);
+    }
+
+    public void ShowWholePage(string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null || def.FocusSelector.Length == 0) return;
+        def.FocusSelector = "";
+        def.FocusBackground = "";
+        Log($"widget {id} shows the whole page again");
+        Commit();
+    }
+
+    /// <summary>"" (site's own), "auto" (follow Windows), "dark" or "light".</summary>
+    public void SetLook(string id, string look)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null || def.Look == look) return;
+        def.Look = look;
+        Log($"widget {id} look: {(look.Length == 0 ? "site's own" : look)}");
+        Commit();
+    }
+
+    public bool IsLinked(string id) => _bridge.IsLinked(id);
+
+    private static readonly (string Value, string Label)[] Looks =
+        { ("", "Site's own"), ("auto", "Follow Windows"), ("dark", "Dark"), ("light", "Light") };
+
+    /// <summary>The widget actions shared by the hover button and the widget card menus.</summary>
+    public void AddWidgetActions(ToolStripItemCollection items, string id)
+    {
+        var def = Config.Widgets.FirstOrDefault(w => w.Id == id);
+        if (def is null) return;
+        bool running = _supervisor.Get(id) is { State: WidgetState.Running };
+        items.Add(new ToolStripMenuItem("Go back to its page", null, (_, _) => GoHome(id)) { Enabled = running });
+        if (def.FocusSelector.Length > 0)
+            items.Add(new ToolStripMenuItem("Show the whole page", null, (_, _) => ShowWholePage(id)));
+        else
+            items.Add(new ToolStripMenuItem("Show only part of the page...", null, (_, _) => PickPart(id)) { Enabled = running && IsShownInStack(id) });
+
+        var look = new ToolStripMenuItem("Light or dark");
+        foreach (var (value, label) in Looks)
+            look.DropDownItems.Add(new ToolStripMenuItem(label, null, (_, _) => SetLook(id, value)) { Checked = def.Look == value });
+        look.DropDownItems.Add(new ToolStripSeparator());
+        look.DropDownItems.Add(new ToolStripMenuItem("Needs the extension. Dark and Light turn the page's colours around when it isn't already that way.") { Enabled = false });
+        items.Add(look);
+
+        var mates = StackMates(id);
+        var stack = new ToolStripMenuItem("Stack");
+        if (mates.Count > 0)
+        {
+            stack.DropDownItems.Add(new ToolStripMenuItem("Next in stack", null, (_, _) => FlipStack(id)));
+            foreach (var m in mates)
+            {
+                string mid = m.Id;
+                stack.DropDownItems.Add(new ToolStripMenuItem("Show " + m.Name, null, (_, _) => ShowInStack(mid)));
+            }
+            stack.DropDownItems.Add(new ToolStripSeparator());
+            stack.DropDownItems.Add(new ToolStripMenuItem("Take out of stack", null, (_, _) => Unstack(id)));
+        }
+        else
+        {
+            var others = Config.Widgets.Where(w => w.Id != id && w.Enabled).ToList();
+            foreach (var o in others)
+            {
+                string oid = o.Id;
+                stack.DropDownItems.Add(new ToolStripMenuItem("Stack on " + o.Name, null, (_, _) => StackWith(id, oid)));
+            }
+            if (others.Count == 0) stack.DropDownItems.Add(new ToolStripMenuItem("Add another widget to stack it") { Enabled = false });
+        }
+        items.Add(stack);
+    }
+
     public void RefreshWidget(string id)
     {
         if (!_bridge.TryReload(id)) _supervisor.Get(id)?.Refresh();
@@ -882,7 +1068,7 @@ internal sealed class TrayApp : ApplicationContext
         if (on == InEditMode) return;
         if (on)
         {
-            var running = Config.Widgets.Where(w => w.Enabled && _supervisor.Get(w.Id)?.State == WidgetState.Running).ToList();
+            var running = Config.Widgets.Where(w => w.Enabled && _supervisor.Get(w.Id) is { State: WidgetState.Running, Parked: false }).ToList();
             if (running.Count == 0)
             {
                 _tray.ShowBalloonTip(3000, "EdgeWidgets", "No widgets are showing yet.", ToolTipIcon.Info);
@@ -1039,8 +1225,12 @@ internal sealed class TrayApp : ApplicationContext
         def.Monitor = mon.DeviceName;
         def.MonitorDpi = mon.Dpi;
         Log($"widget {id} moved to {r} on {mon.DeviceName} ({mon.Dpi} dpi)");
+        WidgetStacks.SyncGeometry(Config, def); // the rest of its stack keeps the same spot
         Save(Config);
         _supervisor.Get(id)?.Update(def);
+        if (def.Stack.Length > 0)
+            foreach (var w in Config.Widgets.Where(w => w != def && string.Equals(w.Stack, def.Stack, StringComparison.OrdinalIgnoreCase)))
+                _supervisor.Get(w.Id)?.Update(w);
     }
 
     private void HandleDisplayChanged()

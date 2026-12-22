@@ -281,7 +281,14 @@ internal sealed class MainWindow : Form
             edit.Click += (_, _) => app.EditWidget(id, owner);
             var more = new Button { Text = "\u2026", Width = 36, Height = 27, AccessibleName = "More actions", Margin = new Padding(0, 3, 0, 3) };
             var menu = new ContextMenuStrip();
-            menu.Items.Add(new ToolStripMenuItem("Go back to its page", null, (_, _) => app.GoHome(id)) { Enabled = w.Enabled });
+            int fixedItems = 5; // Duplicate, Move earlier, Move later, separator, Remove
+            menu.Opening += (_, _) =>
+            {
+                // Rebuilt each time: stacks and the picked part change.
+                while (menu.Items.Count > fixedItems) menu.Items.RemoveAt(menu.Items.Count - 1);
+                menu.Items.Add(new ToolStripSeparator());
+                app.AddWidgetActions(menu.Items, id);
+            };
             menu.Items.Add("Duplicate", null, (_, _) => app.DuplicateWidget(id));
             menu.Items.Add(new ToolStripMenuItem("Move earlier", null, (_, _) => app.MoveWidget(id, -1)) { Enabled = index > 0 });
             menu.Items.Add(new ToolStripMenuItem("Move later", null, (_, _) => app.MoveWidget(id, +1)) { Enabled = index < count - 1 });

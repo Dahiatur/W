@@ -51,6 +51,9 @@ public sealed class WidgetSupervisor : IDisposable
     /// <summary>See <see cref="DesktopLayer.Peek"/>.</summary>
     public void Peek() => _layer.Peek();
 
+    public void Pin(IntPtr hwnd) => _layer.Pin(hwnd);
+    public void Unpin() => _layer.Unpin();
+
     public WidgetHost? Get(string id) => _hosts.TryGetValue(id, out var h) ? h : null;
 
     /// <summary>See <see cref="DesktopLayer.EditMode"/>.</summary>

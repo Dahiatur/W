@@ -171,7 +171,23 @@ public sealed class DesktopLayer : IDisposable
 
         _raised = false;
         foreach (var w in _widgets.ToArray())
-            if (IsWindow(w)) ToBottom(w);
+            if (IsWindow(w) && w != _pinned) ToBottom(w);
+    }
+
+    private IntPtr _pinned;
+
+    /// <summary>Keeps one widget above other windows until <see cref="Unpin"/> (e.g. while picking a part of its page).</summary>
+    public void Pin(IntPtr hwnd)
+    {
+        _pinned = hwnd;
+        if (IsWindow(hwnd)) Raise(hwnd);
+    }
+
+    public void Unpin()
+    {
+        var w = _pinned;
+        _pinned = IntPtr.Zero;
+        if (w != IntPtr.Zero && IsWindow(w) && !_editMode && !_raised) ToBottom(w);
     }
 
     private static void Raise(IntPtr w) =>

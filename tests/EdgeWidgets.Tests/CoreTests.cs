@@ -553,7 +553,7 @@ public sealed class BridgeTests
     public void Messages_use_camel_case_and_skip_nulls()
     {
         string json = EdgeWidgets.Core.Bridge.BridgeMessage.Apply(7, 0.8, "a{}").Serialize();
-        Assert.Equal("{\"type\":\"apply\",\"tabId\":7,\"zoom\":0.8,\"css\":\"a{}\"}", json);
+        Assert.Equal("{\"type\":\"apply\",\"tabId\":7,\"zoom\":0.8,\"css\":\"a{}\",\"requestId\":\"apply\",\"look\":\"\"}", json);
         var m = EdgeWidgets.Core.Bridge.BridgeMessage.Parse("{\"type\":\"tabs\",\"tabs\":[{\"tabId\":3,\"windowId\":9,\"title\":\"T\",\"url\":\"https://x\",\"status\":\"complete\"}]}");
         Assert.Equal(3, Assert.Single(m!.Tabs!).TabId);
         Assert.Null(EdgeWidgets.Core.Bridge.BridgeMessage.Parse("not json"));
@@ -1090,5 +1090,84 @@ public sealed class ZeroFifteenTests
         var cfg = new EdgeWidgetsConfig();
         Assert.True(cfg.HoverButton);
         Assert.Equal(0, new WidgetDefinition().HomeAfterMinutes);
+    }
+}
+
+public sealed class ZeroSixteenTests
+{
+    private static EdgeWidgetsConfig Three()
+    {
+        var cfg = new EdgeWidgetsConfig();
+        cfg.Widgets.Add(new WidgetDefinition { Id = "a", Name = "A", Url = "https://a.example/", X = 10, Y = 10, Width = 400, Height = 500 });
+        cfg.Widgets.Add(new WidgetDefinition { Id = "b", Name = "B", Url = "https://b.example/", X = 600, Y = 10, Width = 300, Height = 300 });
+        cfg.Widgets.Add(new WidgetDefinition { Id = "c", Name = "C", Url = "https://c.example/", X = 900, Y = 10, Width = 300, Height = 300 });
+        return cfg;
+    }
+
+    [Fact]
+    public void Stacking_shares_the_spot_and_shows_one_widget_at_a_time()
+    {
+        var cfg = Three();
+        string name = WidgetStacks.Join(cfg, cfg.Widgets[1], cfg.Widgets[0]);
+        Assert.Equal("Stack 1", name);
+        Assert.Equal((10, 10, 400, 500), (cfg.Widgets[1].X, cfg.Widgets[1].Y, cfg.Widgets[1].Width, cfg.Widgets[1].Height));
+        Assert.Equal(new[] { "a" }, WidgetStacks.Parked(cfg));          // b, just stacked, is showing
+        WidgetStacks.Join(cfg, cfg.Widgets[2], cfg.Widgets[0]);
+        Assert.Equal("Stack 1", cfg.Widgets[2].Stack);
+        Assert.Equal(new[] { "a", "b" }, WidgetStacks.Parked(cfg).OrderBy(x => x));
+        Assert.Equal("a", WidgetStacks.Next(cfg, "Stack 1"));             // c -> wraps to a
+        Assert.Equal("b", WidgetStacks.Next(cfg, "Stack 1"));
+        Assert.Equal("a", WidgetStacks.Next(cfg, "Stack 1", -1));
+    }
+
+    [Fact]
+    public void A_hidden_member_does_not_count_and_a_stack_of_one_dissolves()
+    {
+        var cfg = Three();
+        WidgetStacks.Join(cfg, cfg.Widgets[1], cfg.Widgets[0]);
+        cfg.Widgets[1].Enabled = false;
+        Assert.Empty(WidgetStacks.Parked(cfg));                            // only one shown member left
+        cfg.Widgets[1].Enabled = true;
+        WidgetStacks.Leave(cfg, cfg.Widgets[1]);
+        Assert.Equal("", cfg.Widgets[0].Stack);
+        Assert.Empty(cfg.StackShown);
+    }
+
+    [Fact]
+    public void Moving_one_stacked_widget_moves_the_rest()
+    {
+        var cfg = Three();
+        WidgetStacks.Join(cfg, cfg.Widgets[1], cfg.Widgets[0]);
+        (cfg.Widgets[1].X, cfg.Widgets[1].Y) = (700, 300);
+        WidgetStacks.SyncGeometry(cfg, cfg.Widgets[1]);
+        Assert.Equal((700, 300), (cfg.Widgets[0].X, cfg.Widgets[0].Y));
+        Assert.Equal((900, 10), (cfg.Widgets[2].X, cfg.Widgets[2].Y));     // not in the stack
+    }
+
+    [Fact]
+    public void Part_of_page_css_keeps_only_the_picked_element()
+    {
+        var css = WidgetFocus.Css("#chart > div:nth-of-type(2)", "rgb(32, 33, 36)");
+        Assert.Contains("html:has(#chart > div:nth-of-type(2)) body * { visibility: hidden !important; }", css);
+        Assert.Contains("html:has(#chart > div:nth-of-type(2)) #chart > div:nth-of-type(2) * { visibility: visible !important; }", css);
+        Assert.Contains("background-color: rgb(32, 33, 36) !important", css);
+        Assert.Equal("", WidgetFocus.Css("", ""));
+        Assert.Equal("", WidgetFocus.Css("div } body { display:none", ""));  // can't break out of the rule
+        Assert.Contains("background-color: Canvas", WidgetFocus.Css("main", "red; } x {"));
+        var def = new WidgetDefinition { Css = "header { display: none !important; }", FocusSelector = "main" };
+        Assert.StartsWith("header { display: none !important; }", def.EffectiveCss);
+        Assert.Contains("html:has(main) main *", def.EffectiveCss);
+    }
+
+    [Fact]
+    public void Apply_and_pick_messages_carry_look_and_selector()
+    {
+        var apply = EdgeWidgets.Core.Bridge.BridgeMessage.Apply(3, 0.8, "x{}", "dark").Serialize();
+        Assert.Contains("\"look\":\"dark\"", apply);
+        var pick = EdgeWidgets.Core.Bridge.BridgeMessage.Pick(3, "pick-1").Serialize();
+        Assert.Contains("\"type\":\"pick\"", pick);
+        var back = EdgeWidgets.Core.Bridge.BridgeMessage.Parse("{\"type\":\"picked\",\"requestId\":\"pick-1\",\"selector\":\"#main\",\"background\":\"rgb(1, 2, 3)\"}")!;
+        Assert.Equal("#main", back.Selector);
+        Assert.Equal("rgb(1, 2, 3)", back.Background);
     }
 }

@@ -55,6 +55,22 @@ public sealed class WidgetDefinition
     /// </summary>
     public int HomeAfterMinutes { get; set; }
 
+    /// <summary>"Show one part of the page": CSS selector of the part to keep ("" = the whole page).</summary>
+    public string FocusSelector { get; set; } = "";
+
+    /// <summary>Background colour behind the kept part, as the page had it (e.g. "rgb(255, 255, 255)").</summary>
+    public string FocusBackground { get; set; } = "";
+
+    /// <summary>Light or dark for this widget: "" (the site's own), "auto" (follow Windows), "dark" or "light".</summary>
+    public string Look { get; set; } = "";
+
+    /// <summary>Widgets with the same stack name share one spot; one shows at a time ("" = not stacked).</summary>
+    public string Stack { get; set; } = "";
+
+    /// <summary>The CSS the extension inserts: <see cref="Css"/> plus the rules for <see cref="FocusSelector"/>.</summary>
+    [JsonIgnore]
+    public string EffectiveCss => (Css + "\n" + WidgetFocus.Css(FocusSelector, FocusBackground)).Trim();
+
     /// <summary>
     /// Extra CSS for the page, such as rules that hide a sidebar in a narrow widget. Needs the
     /// companion extension. Applies to the widget only, never to normal tabs.
@@ -112,6 +128,9 @@ public sealed class EdgeWidgetsConfig
 
     /// <summary>Show a small menu button in a widget's corner while the mouse is over it.</summary>
     public bool HoverButton { get; set; } = true;
+
+    /// <summary>For each stack name, the id of the widget showing now.</summary>
+    public Dictionary<string, string> StackShown { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<WidgetDefinition> Widgets { get; set; } = new();
 

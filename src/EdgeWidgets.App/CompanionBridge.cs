@@ -149,6 +149,10 @@ internal sealed class CompanionBridge : IDisposable
             _log.Info($"extension asked to add {msg.Url} as a widget (profile {profile ?? "unknown"})");
             AddWidgetRequested?.Invoke(msg.Url!, msg.Title ?? "", profile);
         }
+        else if (msg.Type == "picked" && msg.RequestId is { } rid && _picks.Remove(rid, out var onPicked))
+        {
+            onPicked(msg.Selector, msg.Background);
+        }
         else if (msg.Type == "done" && msg.Ok == false)
         {
             _log.Warn($"companion extension: {msg.Error}");
@@ -190,8 +194,24 @@ internal sealed class CompanionBridge : IDisposable
         {
             var def = _supervisor.Get(id)?.Definition;
             if (def is null) continue;
-            link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.Css));
+            link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.EffectiveCss, def.Look));
         }
+    }
+
+    private readonly Dictionary<string, Action<string?, string?>> _picks = new();
+
+    /// <summary>
+    /// Lets the person click the part of the widget's page to keep. The callback gets the part's
+    /// selector and background (null selector if cancelled). False if the widget isn't linked.
+    /// </summary>
+    public bool StartPick(string widgetId, Action<string?, string?> onPicked)
+    {
+        if (!_map.TryGetValue(widgetId, out var link)) return false;
+        string rid = "pick-" + Guid.NewGuid().ToString("N")[..8];
+        _picks[rid] = onPicked;
+        if (link.Conn.Send(BridgeMessage.Pick(link.TabId, rid))) return true;
+        _picks.Remove(rid);
+        return false;
     }
 
     /// <summary>Sends the widget's current zoom and CSS to its tab now (live preview while editing).</summary>
@@ -199,7 +219,7 @@ internal sealed class CompanionBridge : IDisposable
     {
         if (!_map.TryGetValue(widgetId, out var link)) return;
         var def = _supervisor.Get(widgetId)?.Definition;
-        if (def is not null) link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.Css));
+        if (def is not null) link.Conn.Send(BridgeMessage.Apply(link.TabId, def.Zoom, def.EffectiveCss, def.Look));
     }
 
     /// <summary>The address the widget's tab shows now, once loaded, if the extension reported it.</summary>

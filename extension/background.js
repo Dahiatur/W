@@ -11,6 +11,18 @@ let port = null;
 const appliedCss = new Map(); // tabId -> css currently inserted
 const widgetTabs = new Set(); // tabs the app has told us are widgets
 const failedTabs = new Set(); // widget tabs whose page failed to load (offline, DNS, ...)
+const appliedInvert = new Map(); // tabId -> { css, dark }: the inverting style inserted, and whether the page itself is dark
+const pickRequests = new Map(); // tabId -> requestId of a running "pick part of the page"
+
+// Turns a light page dark or a dark page light. The page body is inverted (the root element is
+// not: Chromium then draws nothing in window captures) and the page background, which sits
+// outside the body, is painted in the inverted colour. Pictures and video are turned back.
+function invertCss(rgb) {
+  const bg = "rgb(" + rgb.map((c) => 255 - c).join(", ") + ")";
+  return "html { background: " + bg + " !important; }\n" +
+    "body { filter: invert(1) hue-rotate(180deg) !important; min-height: 100vh !important; }\n" +
+    "img, video, picture, canvas, iframe, embed, object, [style*='background-image'] { filter: invert(1) hue-rotate(180deg) !important; }";
+}
 
 function connect() {
   if (port) return;
@@ -68,6 +80,7 @@ async function onHostMessage(msg) {
       // Picks up updated extension files after the app is updated (the app asks when it sees an old version).
       case "selfReload": setTimeout(() => chrome.runtime.reload(), 200); break;
       case "report": send({ type: "hello", version: chrome.runtime.getManifest().version }); await report(); break;
+      case "pick": await startPick(msg.tabId, msg.requestId); return;
       case "outline": send({ type: "outline", requestId: msg.requestId, tabId: msg.tabId, items: await outline(msg.tabId) }); return;
     }
     if (msg.requestId) send({ type: "done", requestId: msg.requestId, ok: true });
@@ -118,7 +131,7 @@ async function outline(tabId) {
   return r ? r.result : null;
 }
 
-async function apply({ tabId, zoom, css }) {
+async function apply({ tabId, zoom, css, look }) {
   widgetTabs.add(tabId);
   if (typeof zoom === "number" && zoom > 0) {
     await chrome.tabs.setZoomSettings(tabId, { mode: "automatic", scope: "per-tab" });
@@ -127,21 +140,121 @@ async function apply({ tabId, zoom, css }) {
   }
   const wanted = (css || "").trim();
   const had = appliedCss.get(tabId) || "";
-  if (had === wanted) return;
-  if (had) {
-    try { await chrome.scripting.removeCSS({ target: { tabId }, css: had }); } catch (e) { /* page changed */ }
+  if (had !== wanted) {
+    if (had) {
+      try { await chrome.scripting.removeCSS({ target: { tabId }, css: had }); } catch (e) { /* page changed */ }
+    }
+    if (wanted) await chrome.scripting.insertCSS({ target: { tabId, allFrames: false }, css: wanted, origin: "USER" });
+    if (wanted) appliedCss.set(tabId, wanted); else appliedCss.delete(tabId);
   }
-  if (wanted) await chrome.scripting.insertCSS({ target: { tabId, allFrames: false }, css: wanted, origin: "USER" });
-  if (wanted) appliedCss.set(tabId, wanted); else appliedCss.delete(tabId);
+  await applyLook(tabId, look || "");
 }
+
+// Light or dark per widget: "dark", "light", "auto" (follow Windows) or "" (the site's own look).
+// Only the page's background colour is read, to tell whether it is light or dark now.
+async function applyLook(tabId, look) {
+  const had = appliedInvert.get(tabId);
+  let invert = false, rgb = [255, 255, 255], dark = false;
+  if (look) {
+    const [r] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const parse = (c) => { const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(c || ""); return m && (m[4] === undefined || +m[4] > 0.5) ? [+m[1], +m[2], +m[3]] : null; };
+        let rgb = null;
+        for (let el = document.elementFromPoint(innerWidth / 2, innerHeight / 2); el && !rgb; el = el.parentElement)
+          rgb = parse(getComputedStyle(el).backgroundColor);
+        rgb = rgb || parse(getComputedStyle(document.body || document.documentElement).backgroundColor)
+          || parse(getComputedStyle(document.documentElement).backgroundColor) || [255, 255, 255];
+        const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+        return { dark: lum < 0.45, rgb: rgb.map(Math.round), prefersDark: matchMedia("(prefers-color-scheme: dark)").matches };
+      },
+    });
+    if (r && r.result) {
+      const wantDark = look === "auto" ? r.result.prefersDark : look === "dark";
+      // Measured colours are not changed by the filter, so this stays stable once inverted.
+      // While inverted, the measured background is our own: use what the page had.
+      dark = had ? had.dark : r.result.dark;
+      invert = dark !== wantDark;
+      rgb = r.result.rgb || rgb;
+    }
+  }
+  if (invert === !!had) return; // already inverted: keep the style measured the first time
+  if (invert) {
+    const css = invertCss(rgb);
+    await chrome.scripting.insertCSS({ target: { tabId }, css, origin: "USER" });
+    appliedInvert.set(tabId, { css, dark });
+  } else {
+    try { await chrome.scripting.removeCSS({ target: { tabId }, css: had.css }); } catch (e) { }
+    appliedInvert.delete(tabId);
+  }
+}
+
+// "Show one part of the page": the person clicks the part to keep, in the widget itself.
+// Returns a CSS selector for it (and its background colour); nothing of the page's text is read.
+async function startPick(tabId, requestId) {
+  pickRequests.set(tabId, requestId);
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      if (window.__ewPick) return;
+      const box = document.createElement("div");
+      box.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border:3px solid #0a84ff;background:rgba(10,132,255,.15);border-radius:4px;transition:all .05s";
+      const tip = document.createElement("div");
+      tip.textContent = "Click the part to keep. Scroll to widen the choice. Esc cancels.";
+      tip.style.cssText = "position:fixed;left:8px;top:8px;z-index:2147483647;pointer-events:none;background:#0a84ff;color:#fff;font:600 13px Segoe UI,sans-serif;padding:6px 10px;border-radius:6px";
+      document.documentElement.append(box, tip);
+      let target = null, depth = 0;
+      const pickAt = (el) => { let t = el; for (let i = 0; i < depth && t && t.parentElement && t.parentElement !== document.body; i++) t = t.parentElement; return t; };
+      const show = () => { if (!target) return; const b = target.getBoundingClientRect(); Object.assign(box.style, { left: b.left + "px", top: b.top + "px", width: b.width + "px", height: b.height + "px" }); };
+      let under = null;
+      const move = (e) => { under = document.elementFromPoint(e.clientX, e.clientY); target = pickAt(under); show(); };
+      const wheel = (e) => { e.preventDefault(); e.stopPropagation(); depth = Math.max(0, depth + (e.deltaY > 0 ? 1 : -1)); target = pickAt(under); show(); };
+      const esc = (s) => CSS.escape(s);
+      const selectorOf = (el) => {
+        const unique = (s) => { try { return document.querySelectorAll(s).length === 1; } catch (e) { return false; } };
+        if (el.id && unique("#" + esc(el.id))) return "#" + esc(el.id);
+        const parts = [];
+        for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+          if (e.id && unique("#" + esc(e.id))) { parts.unshift("#" + esc(e.id)); return parts.join(" > "); }
+          let i = 1; for (let s = e.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === e.tagName) i++;
+          parts.unshift(e.tagName.toLowerCase() + ":nth-of-type(" + i + ")");
+        }
+        return "body > " + parts.join(" > ");
+      };
+      const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)) return c; } return ""; };
+      const done = (result) => {
+        removeEventListener("mousemove", move, true); removeEventListener("click", click, true);
+        removeEventListener("keydown", key, true); removeEventListener("wheel", wheel, { capture: true });
+        box.remove(); tip.remove(); window.__ewPick = false;
+        chrome.runtime.sendMessage({ type: "picked", ...result });
+      };
+      const click = (e) => { e.preventDefault(); e.stopPropagation(); if (target) done({ selector: selectorOf(target), background: bgOf(target) }); };
+      const key = (e) => { if (e.key === "Escape") { e.preventDefault(); done({ selector: null }); } };
+      window.__ewPick = true;
+      addEventListener("mousemove", move, true); addEventListener("click", click, true);
+      addEventListener("keydown", key, true); addEventListener("wheel", wheel, { capture: true, passive: false });
+    },
+  });
+}
+
+chrome.runtime.onMessage.addListener((m, sender) => {
+  if (!m || m.type !== "picked" || !sender.tab) return;
+  const tabId = sender.tab.id;
+  const requestId = pickRequests.get(tabId);
+  if (requestId === undefined) return; // only answers a pick the app started
+  pickRequests.delete(tabId);
+  send({ type: "picked", requestId, tabId, selector: m.selector || null, background: m.background || "" });
+});
 
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   // A load or reload drops inserted CSS (and per-tab zoom on navigation): report so the app re-applies.
-  if (info.status === "loading") appliedCss.delete(tabId);
+  if (info.status === "loading") { appliedCss.delete(tabId); appliedInvert.delete(tabId); }
   if (info.status === "complete" || info.title !== undefined) reportSoon();
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   appliedCss.delete(tabId);
+  appliedInvert.delete(tabId);
+  pickRequests.delete(tabId);
   widgetTabs.delete(tabId);
   failedTabs.delete(tabId);
   reportSoon();
