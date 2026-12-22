@@ -82,8 +82,11 @@ public static class BridgeVersions
 public sealed record BridgeTab(int TabId, int WindowId, string Title, string Url, string Status,
     int? Left = null, int? Top = null, int? Width = null, int? Height = null);
 
-/// <summary>A running widget window as the manager sees it: physical-pixel bounds and its DPI scale.</summary>
-public readonly record struct WidgetWindow(string WidgetId, string Title, int X, int Y, int Width, int Height, double Scale);
+/// <summary>A running widget window as the manager sees it: physical-pixel bounds and its DPI scale.
+/// ComparePosition is false when its position can't be converted to Edge's units reliably
+/// (monitors with different scaling, or a window parked off screen).</summary>
+public readonly record struct WidgetWindow(string WidgetId, string Title, int X, int Y, int Width, int Height, double Scale,
+    bool ComparePosition = true);
 
 /// <summary>Messages between the extension and the manager (camelCase JSON, field "type").</summary>
 public sealed class BridgeMessage
@@ -146,8 +149,13 @@ public static class BridgeMatcher
     /// Pairs widgets with tabs by exact title. When several tabs share a title, the one whose window
     /// bounds are closest to the widget's (converted to DIPs) wins, so two widgets of the same page
     /// never swap zoom and style. Tabs without bounds fall back to the first free one.
+    /// A tab whose window is clearly elsewhere is not matched at all: it is another app window with
+    /// the same title, such as the same page in an Edge profile that does have the extension.
+    /// <paramref name="isLinked"/> tells which pairs were matched before; they stay together, since
+    /// Edge reports a moved window's new bounds a little later.
     /// </summary>
-    public static Dictionary<string, BridgeTab> Match(IEnumerable<WidgetWindow> widgets, IEnumerable<BridgeTab> tabs)
+    public static Dictionary<string, BridgeTab> Match(IEnumerable<WidgetWindow> widgets, IEnumerable<BridgeTab> tabs,
+        Func<string, BridgeTab, bool>? isLinked = null)
     {
         var free = tabs.Where(t => !string.IsNullOrEmpty(t.Title)).ToList();
         var list = widgets.Where(w => !string.IsNullOrEmpty(w.Title)).ToList();
@@ -157,7 +165,12 @@ public static class BridgeMatcher
         var pairs = new List<(double Cost, int W, BridgeTab Tab)>();
         for (int i = 0; i < list.Count; i++)
             foreach (var t in free)
-                if (t.Title == list[i].Title) pairs.Add((Distance(list[i], t), i, t));
+            {
+                if (t.Title != list[i].Title) continue;
+                if (isLinked?.Invoke(list[i].WidgetId, t) == true) pairs.Add((-1, i, t));
+                else if (!HasBounds(t)) pairs.Add((double.MaxValue, i, t));
+                else if (SamePlace(list[i], t)) pairs.Add((Distance(list[i], t), i, t));
+            }
         var usedTabs = new HashSet<int>();
         foreach (var (_, i, tab) in pairs.OrderBy(p => p.Cost).ThenBy(p => p.W))
         {
@@ -165,6 +178,20 @@ public static class BridgeMatcher
             result[list[i].WidgetId] = tab;
         }
         return result;
+    }
+
+    /// <summary>How far a tab's window may be from the widget's, in DIPs, to count as the same window (position and size each).</summary>
+    public const double Tolerance = 100;
+
+    private static bool HasBounds(BridgeTab t) => t is { Left: not null, Top: not null, Width: not null, Height: not null };
+
+    /// <summary>True if the tab's window can be the widget's: about the same size and, where comparable, position.</summary>
+    public static bool SamePlace(WidgetWindow w, BridgeTab t)
+    {
+        if (!HasBounds(t)) return true;
+        double s = w.Scale > 0 ? w.Scale : 1;
+        if (Math.Abs(w.Width / s - t.Width!.Value) + Math.Abs(w.Height / s - t.Height!.Value) > Tolerance) return false;
+        return !w.ComparePosition || Math.Abs(w.X / s - t.Left!.Value) + Math.Abs(w.Y / s - t.Top!.Value) <= Tolerance;
     }
 
     /// <summary>How far apart a widget and a tab's window are, in DIPs; 0 when the tab has no bounds.</summary>

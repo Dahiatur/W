@@ -2,6 +2,7 @@ using EdgeWidgets.Core.Bridge;
 using EdgeWidgets.Core.Config;
 using EdgeWidgets.Core.Diagnostics;
 using EdgeWidgets.Core.Widgets;
+using EdgeWidgets.Core.Windows;
 using static EdgeWidgets.Core.Native.NativeMethods;
 
 namespace EdgeWidgets.App;
@@ -162,30 +163,32 @@ internal sealed class CompanionBridge : IDisposable
     /// <summary>Re-pairs widgets with tabs and (re)applies zoom and CSS. Cheap; the extension skips no-ops.</summary>
     public void Rematch()
     {
+        bool sameScale = MonitorLayout.QueryAll().Select(m => m.Dpi).Distinct().Count() <= 1;
         var running = _config().Widgets
             .Select(w => _supervisor.Get(w.Id))
             .Where(h => h is { State: WidgetState.Running } && IsWindow(h.Hwnd))
-            .Select(h => WindowOf(h!.Definition.Id, h.Hwnd))
+            .Select(h => WindowOf(h!.Definition.Id, h.Hwnd, comparePosition: sameScale && !h.Parked))
             .ToList();
 
-        var before = _map.Keys.ToHashSet();
-        _map.Clear();
+        // The tabs of every Edge profile are compared together, so the best fit wins, not the first profile.
+        var before = new Dictionary<string, (BridgeConnection Conn, int TabId)>(_map);
+        var owner = new Dictionary<BridgeTab, BridgeConnection>(ReferenceEqualityComparer.Instance);
         foreach (var conn in _server.Connections)
-        {
-            var unmatched = running.Where(r => !_map.ContainsKey(r.WidgetId));
-            foreach (var (id, tab) in BridgeMatcher.Match(unmatched, conn.Tabs))
-                _map[id] = (conn, tab.TabId);
-        }
+            foreach (var tab in conn.Tabs) owner[tab] = conn;
+        _map.Clear();
+        foreach (var (id, tab) in BridgeMatcher.Match(running, owner.Keys,
+                     (id, t) => before.TryGetValue(id, out var b) && b.Conn == owner[t] && b.TabId == t.TabId))
+            _map[id] = (owner[tab], tab.TabId);
 
-        foreach (var id in _map.Keys.Except(before)) _log.Info($"[{id}] linked to its Edge tab through the companion extension");
+        foreach (var id in _map.Keys.Except(before.Keys)) _log.Info($"[{id}] linked to its Edge tab through the companion extension");
         ApplyAll();
     }
 
-    private static WidgetWindow WindowOf(string id, IntPtr hwnd)
+    private static WidgetWindow WindowOf(string id, IntPtr hwnd, bool comparePosition)
     {
         GetWindowRect(hwnd, out var r);
         uint dpi = GetDpiForWindow(hwnd);
-        return new WidgetWindow(id, TitleOf(hwnd), r.Left, r.Top, r.Width, r.Bottom - r.Top, dpi > 0 ? dpi / 96.0 : 1);
+        return new WidgetWindow(id, TitleOf(hwnd), r.Left, r.Top, r.Width, r.Bottom - r.Top, dpi > 0 ? dpi / 96.0 : 1, comparePosition);
     }
 
     /// <summary>The address the linked tab reported last, also while it's still loading.</summary>

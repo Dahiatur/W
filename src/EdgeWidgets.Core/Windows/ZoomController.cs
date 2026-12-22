@@ -24,7 +24,7 @@ public static class ZoomController
     public static bool Apply(IntPtr hwnd, double zoom)
     {
         IntPtr previous = GetForegroundWindow();
-        if (!SetForegroundWindow(hwnd)) return false;
+        if (previous != hwnd && !SetForegroundWindow(hwnd)) return false;
         Thread.Sleep(120);
         if (GetForegroundWindow() != hwnd) return false;
 

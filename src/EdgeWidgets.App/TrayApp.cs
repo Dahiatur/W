@@ -767,9 +767,10 @@ internal sealed class TrayApp : ApplicationContext
             // The setup guide may be about to connect the extension, and the keyboard would take the focus from it.
             if (ExtensionSetupDialog.IsOpen) continue;
             // Windows only lets the app in front hand over the focus. After a failed try, wait until
-            // EdgeWidgets is in front (e.g. the manager is opened) and try once more.
+            // EdgeWidgets is in front (e.g. the manager is opened) or the widget itself is (it was
+            // clicked, or used to sign in) and try once more.
             bool again = _zoomRetry.Contains(id);
-            if (again && !IsInFront()) continue;
+            if (again && !IsInFront() && GetForegroundWindow() != host.Hwnd) continue;
             if (!host.ApplyZoom() && !again) { _zoomRetry.Add(id); continue; }
             _zoomRetry.Remove(id);
             _pendingZoom.Remove(id);

@@ -966,6 +966,29 @@ public sealed class ZeroThirteenTests
         Assert.Equal(expected, GoogleSignIn.HasArrived("https://calendar.google.com/calendar/r/day", title, pageUrl));
 
     [Fact]
+    public void A_widget_never_links_to_another_window_with_the_same_title()
+    {
+        // The widget is in a profile without the extension; the tab is the same page in another profile.
+        var widget = new EdgeWidgets.Core.Bridge.WidgetWindow("w", "Google Calendar", 1000, 50, 525, 700, 1.25);
+        EdgeWidgets.Core.Bridge.BridgeTab Tab(int id, int left, int top, int width, int height) =>
+            new(id, id, "Google Calendar", "https://calendar.google.com/", "complete", left, top, width, height);
+        var own = Tab(1, 800, 40, 420, 560);
+        var elsewhere = Tab(2, 200, 40, 420, 560);
+        var otherSize = Tab(3, 800, 40, 700, 560);
+        Dictionary<string, EdgeWidgets.Core.Bridge.BridgeTab> Match(EdgeWidgets.Core.Bridge.WidgetWindow w, params EdgeWidgets.Core.Bridge.BridgeTab[] tabs) =>
+            EdgeWidgets.Core.Bridge.BridgeMatcher.Match(new[] { w }, tabs);
+
+        Assert.Empty(Match(widget, elsewhere, otherSize));
+        Assert.Equal(1, Match(widget, elsewhere, otherSize, own)["w"].TabId);
+        // Monitors with different scaling: only the size counts.
+        Assert.Equal(2, Match(widget with { ComparePosition = false }, elsewhere, otherSize)["w"].TabId);
+        // A widget that was just moved keeps its tab until Edge reports the new place.
+        Assert.Equal(2, EdgeWidgets.Core.Bridge.BridgeMatcher.Match(new[] { widget }, new[] { elsewhere }, (_, t) => t.TabId == 2)["w"].TabId);
+        // Extensions from before 0.12 report no bounds.
+        Assert.Equal(4, Match(widget, own with { TabId = 4, Left = null, Top = null, Width = null, Height = null })["w"].TabId);
+    }
+
+    [Fact]
     public void A_preset_style_stays_off_other_sites()
     {
         var w = WidgetPreset.All[0].ToDefinition(0, 0, 1);
